@@ -1,0 +1,63 @@
+{
+  "name": "convertisseur",
+  "productName": "Convertisseur",
+  "version": "0.1.1",
+  "description": "Convertisseur de fichiers : images, texte, PDF, EPUB",
+  "main": "dist/main/main.js",
+  "private": true,
+  "author": "Merle Éditions",
+  "scripts": {
+    "build:main": "tsc -p tsconfig.main.json",
+    "build:renderer": "vite build",
+    "build": "npm run build:main && npm run build:renderer",
+    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
+    "smoke": "npm run build && node scripts/launch.mjs dist/main/smoke.js",
+    "icon": "node scripts/make-icon.mjs",
+    "start": "npm run build && node scripts/launch.mjs",
+    "test": "npm run build:main && node --test \"dist/main/**/*.test.js\"",
+    "dist": "node scripts/bump-version.mjs && npm run build && electron-builder --win nsis && node scripts/place-exe.mjs"
+  },
+  "build": {
+    "appId": "fr.merle.convertisseur",
+    "productName": "Convertisseur",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "**/node_modules/sharp/**",
+      "**/node_modules/@img/**"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false
+    }
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.1",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "^45.4.1",
+    "electron-builder": "^26.18.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8"
+  },
+  "dependencies": {
+    "jszip": "^3.10.2",
+    "marked": "^18.3.0",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sharp": "^0.35.5"
+  }
+}

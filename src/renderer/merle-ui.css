@@ -1,0 +1,181 @@
+/* ==========================================================================
+   MERLE UI — tokens + composants de base
+   Style "studio" inspiré d'Affinity : gris neutres, panneaux compacts,
+   jaune Merle réservé aux états actifs et à l'action principale.
+
+   Utilisation :
+     <link rel="stylesheet" href="merle-ui.css">
+     <html data-theme="dark">   ou   <html data-theme="light">
+   Pour changer une couleur : modifier uniquement les variables ci-dessous.
+   ========================================================================== */
+
+/* ---------- 1. Tokens communs aux deux thèmes ---------- */
+:root {
+  --color-primary:      #FFCF53;  /* jaune Merle, identique en clair et en sombre */
+  --color-primary-dark: #d9a92e;  /* bordures des boutons primaires */
+  --on-primary:         #1b1b1b;  /* texte/icônes posés sur le jaune */
+  --primary-hover:      #ffdb7a;  /* survol du bouton primaire */
+
+  --control-h: 28px;              /* hauteur des contrôles (bureau) */
+  --radius-control: 4px;
+  --radius-panel: 8px;
+  --md-title-size: 18px;          /* texte Markdown : titre */
+  --md-subtitle-size: 14px;       /* texte Markdown : sous-titres */
+  --font: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+/* Sur écran tactile : cibles de 44 px minimum */
+@media (pointer: coarse) {
+  :root { --control-h: 44px; }
+}
+
+/* ---------- 2. Thème sombre (par défaut) ---------- */
+:root,
+[data-theme="dark"] {
+  --bg-app:        #1c1c1c;  /* fond de l'espace de travail */
+  --bg-chrome:     #2a2a2a;  /* barres et panneaux */
+  --bg-head:       #333333;  /* en-têtes de panneau, ligne sélectionnée */
+  --control:       #3b3b3b;  /* champs et boutons */
+  --control-hover: #474747;
+  --border:        #454545;
+  --text:          #ececec;
+  --muted:         #b0b0b0;
+  --focus:         #FFCF53;  /* contour de focus clavier */
+  --accent-text:   #FFCF53;  /* jaune utilisé comme texte */
+  --st-ok:  #5aa9e6;         /* états : toujours associés à une forme + un texte */
+  --st-low: #FFCF53;
+  --st-out: #ff8a4c;
+}
+
+/* ---------- 3. Thème clair ---------- */
+[data-theme="light"] {
+  --bg-app:        #d6d6d6;
+  --bg-chrome:     #f0f0f0;
+  --bg-head:       #e4e4e4;
+  --control:       #ffffff;
+  --control-hover: #e9e9e9;
+  --border:        #c4c4c4;
+  --text:          #1f1f1f;
+  --muted:         #5c5c5c;
+  --focus:         #8a6400;  /* le jaune seul n'est pas assez contrasté sur fond clair */
+  --accent-text:   #7a5900;
+  --st-ok:  #1f6fb2;
+  --st-low: #7a5900;
+  --st-out: #b84a00;
+}
+
+/* ---------- 4. Base ---------- */
+body { margin: 0; font-family: var(--font); font-size: 12px; background: var(--bg-app); color: var(--text); }
+button, input, select { font-family: inherit; }
+
+/* Barres de défilement : étroites, en jaune Merle (Firefox/standard, puis Chromium/Electron) */
+* { scrollbar-width: thin; scrollbar-color: var(--color-primary) transparent; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--color-primary); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--primary-hover); }
+::-webkit-scrollbar-corner { background: transparent; }
+
+/* ---------- 5. Boutons ---------- */
+.m-btn {
+  box-sizing: border-box; height: var(--control-h); padding: 0 12px;
+  border-radius: var(--radius-control); border: 1px solid var(--border);
+  background: var(--control); color: var(--text);
+  font-size: 12px; font-weight: 500;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  cursor: pointer; white-space: nowrap;
+}
+.m-btn:hover { background: var(--control-hover); }
+.m-btn--primary { background: var(--color-primary); border-color: var(--color-primary-dark); color: var(--on-primary); }
+.m-btn--primary:hover { background: var(--primary-hover); }
+.m-btn--ghost { background: transparent; border-color: transparent; }
+.m-btn--ghost:hover { background: var(--control-hover); }
+.m-btn:disabled { opacity: .45; cursor: not-allowed; }
+
+/* Bouton d'outil carré (rail de gauche). aria-pressed="true" = outil actif */
+.m-tool {
+  box-sizing: border-box; width: 32px; height: 32px;
+  border-radius: var(--radius-control); border: 1px solid transparent;
+  background: transparent; color: var(--text);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.m-tool:hover { background: var(--control-hover); }
+.m-tool[aria-pressed="true"] { background: var(--color-primary); color: var(--on-primary); }
+
+/* ---------- 6. Champs ---------- */
+.m-field {
+  box-sizing: border-box; height: var(--control-h); width: 100%; padding: 0 8px;
+  border-radius: var(--radius-control); border: 1px solid var(--border);
+  background: var(--control); color: var(--text); font-size: 12px;
+}
+.m-field::placeholder { color: var(--muted); }
+
+/* Curseurs et cases : le jaune colore la partie active */
+input[type="range"], input[type="checkbox"] { accent-color: var(--color-primary); }
+
+/* ---------- 7. Sélecteur segmenté ---------- */
+.m-seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; }
+.m-seg button {
+  height: calc(var(--control-h) - 2px); padding: 0 12px; border: 0;
+  background: var(--control); color: var(--text); font-size: 12px; font-weight: 500; cursor: pointer;
+}
+.m-seg button[aria-pressed="true"] { background: var(--color-primary); color: var(--on-primary); }
+
+/* ---------- 8. Onglets de panneau ---------- */
+.m-tab {
+  height: 34px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent;
+  background: transparent; color: var(--muted); font-size: 12px; font-weight: 500; cursor: pointer;
+}
+.m-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--color-primary); }
+
+/* ---------- 9. Tableau : ligne cliquable ---------- */
+.m-row {
+  box-sizing: border-box; width: 100%; padding: 0; border: 0; border-bottom: 1px solid var(--border);
+  background: transparent; color: var(--text); font-size: 12px; text-align: left; cursor: pointer;
+}
+.m-row:hover { background: var(--control-hover); }
+.m-row[aria-current="true"] { background: var(--bg-head); box-shadow: inset 3px 0 0 var(--color-primary); }
+
+/* ---------- 10. Panneau ---------- */
+.m-panel { background: var(--bg-chrome); border: 1px solid var(--border); border-radius: var(--radius-panel); }
+.m-panel__head { background: var(--bg-head); border-bottom: 1px solid var(--border); }
+
+/* ---------- 11. Focus clavier (obligatoire, ne pas retirer) ---------- */
+.m-btn:focus-visible, .m-tool:focus-visible, .m-field:focus-visible,
+.m-seg button:focus-visible, .m-tab:focus-visible, .m-row:focus-visible,
+input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+/* ---------- 12. Boutons d'icône (modèle : en-tête de Freya) ---------- */
+/* Une icône = un pictogramme emoji seul dans le bouton, 15 px, avec un attribut title qui dit l'action. */
+.m-icon-btn {
+  box-sizing: border-box; height: var(--control-h); padding: 0 10px;
+  border-radius: var(--radius-control); border: 1px solid var(--border);
+  background: var(--control); color: var(--text);
+  font-size: 15px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.m-icon-btn:hover { background: var(--control-hover); }
+.m-icon-btn:disabled { opacity: .45; cursor: not-allowed; }
+.m-icon-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+/* ---------- 13. Texte Markdown (rendu de ui-dom : # = h3, ## = h4, ### et #### = h5) ---------- */
+/* Titre : jaune, gras, grand. Sous-titre 1 : jaune, gras, moyen. Sous-titre 2 : texte normal, gras, moyen. */
+.md h3 { color: var(--accent-text); font-size: var(--md-title-size); font-weight: 700; margin: 1em 0 .4em; }
+.md h4 { color: var(--accent-text); font-size: var(--md-subtitle-size); font-weight: 700; margin: .9em 0 .35em; }
+.md h5 { color: var(--text); font-size: var(--md-subtitle-size); font-weight: 700; margin: .8em 0 .3em; }
+.md p, .md li { color: var(--text); }
+
+/* ---------- 14. Indicateur de travail en cours (cercle animé jaune Merle) ---------- */
+/* Usage : <span class="m-spinner" role="status" aria-label="Travail en cours"></span>. Taille : --m-spinner-size. */
+.m-spinner {
+  box-sizing: border-box; display: inline-block; flex: none;
+  width: var(--m-spinner-size, 14px); height: var(--m-spinner-size, 14px);
+  border: 2px solid var(--border); border-top-color: var(--color-primary);
+  border-radius: 50%; animation: m-spin .8s linear infinite;
+}
+@keyframes m-spin { to { transform: rotate(360deg); } }
+/* Mouvement réduit : le cercle ne tourne plus, il pulse doucement. */
+@media (prefers-reduced-motion: reduce) {
+  .m-spinner { animation: m-pulse 1.6s ease-in-out infinite; }
+}
+@keyframes m-pulse { 50% { opacity: .35; } }

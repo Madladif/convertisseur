@@ -1,0 +1,23 @@
+// Pont entre l'interface et le côté main (seules ces fonctions sont exposées).
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { Api, JobUpdate } from '../shared/types';
+
+const api: Api = {
+  pickFiles: () => ipcRenderer.invoke('files:pick'),
+  pickFolder: () => ipcRenderer.invoke('folder:pick'),
+  pickCover: () => ipcRenderer.invoke('cover:pick'),
+  defaultOutputDir: () => ipcRenderer.invoke('output:default'),
+  pathOf: (file) => webUtils.getPathForFile(file),
+  run: (req) => ipcRenderer.invoke('convert:run', req),
+  cancel: () => ipcRenderer.invoke('convert:cancel'),
+  reveal: (file) => ipcRenderer.invoke('file:reveal', file),
+  onJobUpdate: (cb) => {
+    const handler = (_e: unknown, u: JobUpdate) => cb(u);
+    ipcRenderer.on('job:update', handler);
+    return () => ipcRenderer.removeListener('job:update', handler);
+  },
+  updateInfo: () => ipcRenderer.invoke('update:info'),
+  updateInstall: () => ipcRenderer.invoke('update:install'),
+};
+
+contextBridge.exposeInMainWorld('api', api);

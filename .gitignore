@@ -1,0 +1,8 @@
+QUESTIONS.md
+ROADMAP.md
+node_modules/
+dist/
+release/
+*.exe
+.env
+*.code-workspace
