@@ -10,7 +10,9 @@ const api: Api = {
   pathOf: (file) => webUtils.getPathForFile(file),
   run: (req) => ipcRenderer.invoke('convert:run', req),
   cancel: () => ipcRenderer.invoke('convert:cancel'),
-  reveal: (file) => ipcRenderer.invoke('file:reveal', file),
+  open: (file) => ipcRenderer.invoke('file:open', file),
+  trash: (file) => ipcRenderer.invoke('file:trash', file),
+  info: (file, thumb) => ipcRenderer.invoke('file:info', file, thumb),
   onJobUpdate: (cb) => {
     const handler = (_e: unknown, u: JobUpdate) => cb(u);
     ipcRenderer.on('job:update', handler);

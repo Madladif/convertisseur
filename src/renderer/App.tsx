@@ -17,6 +17,9 @@ interface Item {
   status: 'idle' | 'queued' | 'running' | 'done' | 'error' | 'cancelled';
   progress: number;
   output?: string;
+  outputSize?: number;
+  size?: number;
+  thumb?: string;
   error?: string;
 }
 
@@ -26,13 +29,22 @@ const STATUS_LABEL: Record<Item['status'], string> = {
 };
 
 const STORAGE = 'convertisseur.settings.v1';
-interface Saved { options: ConvertOptions; outputDir: string; imageTarget: ImageFormat; theme: 'dark' | 'light' }
+interface Saved { options: ConvertOptions; outputDir: string; imageTarget: ImageFormat }
 
 function loadSaved(): Partial<Saved> {
   try { return JSON.parse(localStorage.getItem(STORAGE) ?? '{}') as Partial<Saved>; } catch { return {}; }
 }
 
 let nextId = 1;
+
+/** Poids lisible : o, Ko, Mo, Go. */
+function formatSize(n: number): string {
+  if (n < 1024) return n + ' o';
+  const units = ['Ko', 'Mo', 'Go'];
+  let v = n / 1024, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return (v < 10 ? v.toFixed(1).replace('.', ',') : String(Math.round(v))) + ' ' + units[i];
+}
 const basename = (f: string) => f.split(/[\\/]/).pop() ?? f;
 
 export function App() {
@@ -45,7 +57,6 @@ export function App() {
   });
   const [outputDir, setOutputDir] = useState(saved.outputDir ?? '');
   const [imageTarget, setImageTarget] = useState<ImageFormat>(saved.imageTarget ?? 'png');
-  const [theme, setTheme] = useState<'dark' | 'light'>(saved.theme ?? 'dark');
   const [running, setRunning] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [version, setVersion] = useState('');
@@ -54,9 +65,8 @@ export function App() {
 
   // Réglages mémorisés.
   useEffect(() => {
-    localStorage.setItem(STORAGE, JSON.stringify({ options, outputDir, imageTarget, theme } satisfies Saved));
-  }, [options, outputDir, imageTarget, theme]);
-  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+    localStorage.setItem(STORAGE, JSON.stringify({ options, outputDir, imageTarget } satisfies Saved));
+  }, [options, outputDir, imageTarget]);
 
   // Dossier de sortie par défaut : Documents\Convertisseur.
   useEffect(() => {
@@ -65,12 +75,18 @@ export function App() {
 
   // Suivi des conversions.
   useEffect(() => window.api.onJobUpdate((u: JobUpdate) => {
-    setItems((list) => list.map((it) => (it.id === u.id ? { ...it, status: u.status, progress: u.progress, output: u.output ?? it.output, error: u.error } : it)));
+    setItems((list) => list.map((it) => (it.id === u.id ? { ...it, status: u.status, progress: u.progress, output: u.output ?? it.output, outputSize: u.outputSize ?? it.outputSize, error: u.error } : it)));
   }), []);
 
   // Mise à jour au démarrage.
   useEffect(() => {
     void checkUpdate(makeUpdateAdapter((d) => setDialog(d), setVersion));
+  }, []);
+
+  // Poids et miniature du fichier d'entrée.
+  const loadInfo = useCallback(async (it: Item) => {
+    const info = await window.api.info(it.file, it.kind === 'image');
+    setItems((list) => list.map((x) => (x.file === it.file ? { ...x, size: info.size, thumb: info.thumb } : x)));
   }, []);
 
   const addFiles = useCallback((files: string[]) => {
@@ -83,8 +99,23 @@ export function App() {
       fresh.push({ id: String(nextId++), file, name: basename(file), kind, target, status: 'idle', progress: 0 });
     }
     setNotice(skipped ? `${skipped} fichier(s) ignoré(s) : format non pris en charge.` : '');
-    setItems((list) => [...list, ...fresh.filter((f) => !list.some((l) => l.file === f.file && l.status === 'idle' && l.target === f.target))]);
-  }, [imageTarget]);
+    const added = fresh.filter((f) => !items.some((l) => l.file === f.file && l.status === 'idle' && l.target === f.target));
+    setItems((list) => [...list, ...added]);
+    for (const it of added) void loadInfo(it);
+  }, [imageTarget, items, loadInfo]);
+
+  // Duplique une source (même fichier, autre format de sortie) pour obtenir une 2e conversion.
+  const duplicate = (it: Item) => {
+    const target = targetsFor(it.kind).find((t) => t !== it.target && !items.some((x) => x.file === it.file && x.target === t && x.status !== 'done')) ?? it.target;
+    const copy: Item = { ...it, id: String(nextId++), target, status: 'idle', progress: 0, output: undefined, outputSize: undefined, error: undefined };
+    setItems((list) => { const i = list.findIndex((x) => x.id === it.id); return [...list.slice(0, i + 1), copy, ...list.slice(i + 1)]; });
+  };
+
+  // Supprime le fichier créé (corbeille) et remet la ligne en attente.
+  const trashOutput = async (it: Item) => {
+    await window.api.trash(it.output!);
+    setItems((list) => list.map((x) => (x.id === it.id ? { ...x, status: 'idle', progress: 0, output: undefined, outputSize: undefined } : x)));
+  };
 
   const pick = async () => addFiles(await window.api.pickFiles());
   const pickFolder = async () => { const d = await window.api.pickFolder(); if (d) setOutputDir(d); };
@@ -125,8 +156,6 @@ export function App() {
       <header className="app__head">
         <h1 className="app__title">Convertisseur</h1>
         <span className="app__version" id="app-version">{version}</span>
-        <span className="app__spacer" />
-        <button className="m-icon-btn" title={theme === 'dark' ? 'Passer au thème clair' : 'Passer au thème sombre'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? '☀️' : '🌙'}</button>
       </header>
 
       <main className="app__main">
@@ -153,9 +182,12 @@ export function App() {
             <ul className="jobs">
               {items.map((it) => (
                 <li key={it.id} className={`job job--${it.status}`}>
-                  <div className="job__info">
-                    <span className="job__name" title={it.file}>{it.name}</span>
-                    <span className="job__kind">{KIND_LABEL[it.kind]}</span>
+                  <div className="job__main">
+                    <div className="job__thumb">{it.thumb ? <img src={it.thumb} alt="" /> : <span>{it.kind === 'image' ? '🖼' : '📄'}</span>}</div>
+                    <div className="job__info">
+                      <span className="job__name" title={it.file}>{it.name}</span>
+                      <span className="job__kind">{KIND_LABEL[it.kind]}{it.size !== undefined ? ' · ' + formatSize(it.size) : ''}</span>
+                    </div>
                   </div>
                   <select className="m-field job__target" value={it.target} disabled={running || it.status === 'done'}
                     onChange={(e) => setItems((l) => l.map((x) => (x.id === it.id ? { ...x, target: e.target.value as Target } : x)))}>
@@ -165,10 +197,19 @@ export function App() {
                     <span className={`job__status job__status--${it.status}`}>{STATUS_LABEL[it.status]}</span>
                     {it.status === 'running' && <progress className="job__bar" max={100} value={it.progress || undefined} />}
                     {it.status === 'error' && <span className="job__error" title={it.error}>{it.error}</span>}
-                    {it.status === 'done' && it.output && <button className="m-btn m-btn--ghost job__link" onClick={() => window.api.reveal(it.output!)}>Afficher le fichier</button>}
+                    {it.status === 'done' && it.output && (
+                      <span className="job__result">
+                        <button className="m-btn m-btn--ghost job__link" onClick={() => window.api.open(it.output!)}>Ouvrir le fichier</button>
+                        {it.outputSize !== undefined && <span className="job__kind">{formatSize(it.outputSize)}</span>}
+                      </span>
+                    )}
                   </div>
-                  <button className="m-icon-btn" title="Retirer de la liste" disabled={running && (it.status === 'running' || it.status === 'queued')}
-                    onClick={() => setItems((l) => l.filter((x) => x.id !== it.id))}>✖</button>
+                  <div className="job__actions">
+                    <button className="m-icon-btn" title="Dupliquer pour un autre format" disabled={running} onClick={() => duplicate(it)}>⧉</button>
+                    {it.status === 'done' && it.output && <button className="m-icon-btn" title="Supprimer le fichier créé (corbeille)" disabled={running} onClick={() => void trashOutput(it)}>🗑</button>}
+                    <button className="m-icon-btn" title="Retirer de la liste" disabled={running && (it.status === 'running' || it.status === 'queued')}
+                      onClick={() => setItems((l) => l.filter((x) => x.id !== it.id))}>✖</button>
+                  </div>
                 </li>
               ))}
             </ul>

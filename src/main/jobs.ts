@@ -57,7 +57,7 @@ export class JobRunner {
       try {
         const data = await convert(job, options, (pct) => emit({ id: job.id, status: 'running', progress: pct }));
         const output = writeUnique(outputDir, baseName(job.file), TARGET_EXT[job.target as Target], data);
-        emit({ id: job.id, status: 'done', progress: 100, output });
+        emit({ id: job.id, status: 'done', progress: 100, output, outputSize: fs.statSync(output).size });
       } catch (e) {
         emit({ id: job.id, status: 'error', progress: 0, error: e instanceof Error ? e.message : String(e) });
       }

@@ -61,7 +61,17 @@ export interface JobUpdate {
   progress: number;
   /** Fichier créé (quand terminé). */
   output?: string;
+  /** Poids du fichier créé, en octets. */
+  outputSize?: number;
   error?: string;
+}
+
+/** Infos sur un fichier en entrée. */
+export interface FileInfo {
+  /** Poids en octets (0 si introuvable). */
+  size: number;
+  /** Miniature (image en data URL), absente si non disponible. */
+  thumb?: string;
 }
 
 export interface UpdateInfoDto {
@@ -80,7 +90,9 @@ export interface Api {
   pathOf(file: File): string;
   run(req: RunRequest): Promise<void>;
   cancel(): Promise<void>;
-  reveal(file: string): Promise<void>;
+  open(file: string): Promise<void>;
+  trash(file: string): Promise<boolean>;
+  info(file: string, thumb: boolean): Promise<FileInfo>;
   onJobUpdate(cb: (u: JobUpdate) => void): () => void;
   updateInfo(): Promise<UpdateInfoDto>;
   updateInstall(): Promise<void>;

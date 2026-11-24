@@ -1,7 +1,7 @@
 {
   "name": "convertisseur",
   "productName": "Convertisseur",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "description": "Convertisseur de fichiers : images, texte, PDF, EPUB",
   "main": "dist/main/main.js",
   "private": true,

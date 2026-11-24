@@ -3,7 +3,8 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { kindOf } from '../shared/formats';
-import type { RunRequest } from '../shared/types';
+import sharp from 'sharp';
+import type { FileInfo, RunRequest } from '../shared/types';
 import { installUpdate } from '../modules/mise-a-jour-auto/installer';
 import { findUpdate, getUpdateInfo } from '../modules/mise-a-jour-auto/updater';
 import { JobRunner } from './jobs';
@@ -58,8 +59,25 @@ function registerIpc(): void {
     await runner.run(req.jobs, req.outputDir, req.options, (u) => win?.webContents.send('job:update', u));
   });
   ipcMain.handle('convert:cancel', () => runner.cancel());
-  ipcMain.handle('file:reveal', (_e, file: string) => {
-    if (typeof file === 'string' && fs.existsSync(file)) shell.showItemInFolder(file);
+  ipcMain.handle('file:open', async (_e, file: string) => {
+    if (typeof file === 'string' && fs.existsSync(file)) await shell.openPath(file);
+  });
+  // Corbeille Windows (récupérable) ; renvoie false si le fichier n'est plus là.
+  ipcMain.handle('file:trash', async (_e, file: string) => {
+    if (typeof file !== 'string' || !fs.existsSync(file)) return false;
+    await shell.trashItem(file);
+    return true;
+  });
+  ipcMain.handle('file:info', async (_e, file: string, thumb: boolean): Promise<FileInfo> => {
+    if (typeof file !== 'string' || !fs.existsSync(file)) return { size: 0 };
+    const info: FileInfo = { size: fs.statSync(file).size };
+    if (thumb) {
+      try {
+        const buf = await sharp(file).resize(96, 96, { fit: 'cover' }).png().toBuffer();
+        info.thumb = 'data:image/png;base64,' + buf.toString('base64');
+      } catch { /* format non lisible (ex. ICO) : pas de miniature */ }
+    }
+    return info;
   });
   ipcMain.handle('update:info', () =>
     getUpdateInfo({ folder: publishFolder(), current: app.getVersion(), productName: PRODUCT, canInstall: canInstall() }));
