@@ -1,4 +1,5 @@
 // Types échangés entre l'interface et le côté main (IPC).
+import type { AudioEdit } from './audioEdit';
 import type { Target } from './formats';
 
 export interface ResizeOptions {
@@ -57,8 +58,35 @@ export interface JobRequest {
   id: string;
   file: string;
   target: Target;
-  /** Audio et vidéo : passage à extraire (propre à chaque ligne). */
-  cut?: Cut;
+  /** Audio et vidéo : passages gardés, mis bout à bout (propres à chaque ligne ; absent = tout le fichier). */
+  cuts?: Cut[];
+}
+
+/** Ouverture de l'éditeur de découpe pour une ligne de la liste. */
+export interface EditorOpen {
+  /** Ligne de la liste (le résultat lui revient). */
+  id: string;
+  file: string;
+  edit: AudioEdit;
+}
+
+/** Ce que reçoit la fenêtre de l'éditeur. */
+export interface EditorData {
+  name: string;
+  file: string;
+  /** Durée en secondes. */
+  duration: number;
+  /** Onde : crête de chaque tranche (0 à 255). */
+  peaks: Uint8Array;
+  /** Nombre de tranches par seconde. */
+  peaksPerSecond: number;
+  edit: AudioEdit;
+}
+
+/** Découpe validée dans l'éditeur, renvoyée à la fenêtre principale. */
+export interface EditorResult {
+  id: string;
+  edit: AudioEdit;
 }
 
 export interface RunRequest {
@@ -122,6 +150,14 @@ export interface Api {
   preview(file: string): Promise<void>;
   /** Fenêtre d'aperçu : l'EPUB qu'elle doit afficher. */
   previewData(): Promise<EpubData>;
+  /** Ouvre l'éditeur de découpe d'une ligne audio ou vidéo. */
+  openEditor(req: EditorOpen): Promise<void>;
+  /** Fenêtre de l'éditeur : fichier, onde et découpe de départ. */
+  editorData(): Promise<EditorData>;
+  /** Fenêtre de l'éditeur : valide la découpe (la fenêtre se ferme). */
+  editorApply(edit: AudioEdit): Promise<void>;
+  /** Fenêtre principale : découpe validée dans un éditeur. */
+  onEditorResult(cb: (r: EditorResult) => void): () => void;
   onJobUpdate(cb: (u: JobUpdate) => void): () => void;
   updateInfo(): Promise<UpdateInfoDto>;
   updateInstall(): Promise<void>;

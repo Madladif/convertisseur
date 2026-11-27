@@ -1,6 +1,6 @@
 // Pont entre l'interface et le côté main (seules ces fonctions sont exposées).
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Api, JobUpdate } from '../shared/types';
+import type { Api, EditorResult, JobUpdate } from '../shared/types';
 
 const api: Api = {
   pickFiles: () => ipcRenderer.invoke('files:pick'),
@@ -15,6 +15,14 @@ const api: Api = {
   info: (file, thumb) => ipcRenderer.invoke('file:info', file, thumb),
   preview: (file) => ipcRenderer.invoke('epub:preview', file),
   previewData: () => ipcRenderer.invoke('epub:data'),
+  openEditor: (req) => ipcRenderer.invoke('editor:open', req),
+  editorData: () => ipcRenderer.invoke('editor:data'),
+  editorApply: (edit) => ipcRenderer.invoke('editor:apply', edit),
+  onEditorResult: (cb) => {
+    const handler = (_e: unknown, r: EditorResult) => cb(r);
+    ipcRenderer.on('editor:result', handler);
+    return () => ipcRenderer.removeListener('editor:result', handler);
+  },
   onJobUpdate: (cb) => {
     const handler = (_e: unknown, u: JobUpdate) => cb(u);
     ipcRenderer.on('job:update', handler);

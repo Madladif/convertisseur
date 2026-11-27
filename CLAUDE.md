@@ -8,6 +8,7 @@ Interface en français, charte Merle.
 - 2026-11-24 : version 0.1.1, premier lot complet (toutes les conversions du ROADMAP).
 - 2026-11-27 : aperçu EPUB (fenêtre séparée) et audio (FFmpeg embarqué) ; roadmap entièrement cochée.
 - Installeur à la racine : `Convertisseur Setup.exe` (copié depuis `release\`).
+- 2026-11-27 : éditeur de découpe audio (onde, zones à la souris, écoute du résultat).
 - Prochaine étape : essais à la main (vrais EPUB du commerce, MP3 longs, vidéos), puis retours de Benjamin.
 
 ## Décisions (2026-11-24, toutes les recommandations de QUESTIONS.md)
@@ -31,13 +32,25 @@ Interface en français, charte Merle.
 - Découpe : un passage (début / fin en m:ss) par ligne ; durée affichée et lecteur pour relever les temps.
 - `scripts/_tmp_edit.py` (vide) : on le laisse.
 
+## Décisions (2026-11-27, éditeur de découpe : toutes les recommandations)
+
+- Fenêtre séparée (comme l'aperçu EPUB), adresse `#editor`.
+- Bascule « Garder / Supprimer la sélection » ; plusieurs zones (glisser = ajouter, clic = retirer).
+- Plusieurs morceaux gardés : un seul fichier, mis bout à bout.
+- Écoute du résultat : saute les zones supprimées.
+- « Même format » gardé avec plusieurs morceaux (coupes à la trame près).
+- Champs début / fin gardés : remplis si un seul morceau, sinon « N morceaux gardés ».
+- Zoom molette + temps affichés ; pas de fondu aux raccords.
+- Vidéos : même éditeur, son seulement.
+
 ## Structure
 
 - `src/main/` : processus principal (fenêtre, IPC, file de jobs `jobs.ts`).
 - `src/main/converters/` : un fichier par type de conversion.
 - `src/renderer/` : interface React (`App.tsx`, `style.css`, `merle-ui.css`).
 - `src/renderer/Preview.tsx` + `epub/reader.ts` : fenêtre d'aperçu EPUB (même page, adresse `#preview`).
-- `src/shared/` : formats et types communs (`formats.ts` = table des conversions).
+- `src/renderer/Editor.tsx` : fenêtre de l'éditeur de découpe audio (adresse `#editor`).
+- `src/shared/` : formats et types communs (`formats.ts` = table des conversions, `audioEdit.ts` = zones et morceaux gardés).
 - `src/modules/mise-a-jour-auto/` : module copié (ne pas modifier ici).
 - `scripts/` : scripts du module scripts-electron (ne pas modifier ici).
 
@@ -56,6 +69,8 @@ Interface en français, charte Merle.
 - La fenêtre cachée d'impression PDF se ferme après chaque conversion : l'app ne doit quitter que sur `window-all-closed`. Les fenêtres d'aperçu EPUB se ferment avec la fenêtre principale (`main.ts`).
 - Aperçu EPUB : chapitre dans un cadre `srcdoc` sans scripts ; les clics sur les liens sont gérés par la fenêtre (attributs `data-chapter`).
 - Les EPUB créés par l'app tiennent en un seul fichier de texte : l'aperçu les montre en une page (couverture + texte), la table des matières y sert d'ancres.
+- Éditeur : l'onde vient de FFmpeg (côté main, `audioPeaks`), pas du lecteur ; le lecteur intégré (Chromium) ne lit pas WMA, MKV, AVI : l'éditeur reste utilisable sans écoute.
+- Plusieurs morceaux en « même format » : copie de chaque morceau dans le dossier temporaire, puis recollage (concat FFmpeg).
 - Electron n'écrit pas toujours dans la console : le smoke écrit dans un fichier.
 - Dossier de publication des mises à jour : `release\` du projet, en dur dans `main.ts` (`publishFolder`).
 

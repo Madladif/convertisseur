@@ -70,6 +70,21 @@ h1, h2, p { margin: 0; }
 .preview__page { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--bg-chrome); }
 .preview__where { text-align: center; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Fenêtre de l'éditeur de découpe audio */
+.editor__bar { display: flex; align-items: center; gap: var(--gap); padding: 8px var(--pad); border-bottom: 1px solid var(--border); }
+.editor__main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: var(--gap); }
+.editor__wave { position: relative; flex: 1; min-height: 140px; border: 1px solid var(--border); border-radius: var(--radius-panel); overflow: hidden; }
+.editor__canvas { position: absolute; inset: 0; display: block; user-select: none; }
+.editor__cursor { position: absolute; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; }
+.editor__scroll { width: 100%; accent-color: var(--color-primary); }
+.editor__zones { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; max-height: 76px; overflow-y: auto; }
+.editor__zone { display: flex; align-items: center; gap: 2px; padding-left: 6px; border: 1px solid var(--border); border-left: 3px solid var(--color-primary); border-radius: var(--radius-control); }
+.editor__zone--delete { border-left-color: var(--err); }
+.editor__zone-time { background: none; border: 0; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; padding: 2px 0; }
+.editor__time { min-width: 60px; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
+.editor__summary { color: var(--accent-text); font-size: 12px; font-weight: 600; }
+.job__zones { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+
 /* Options */
 .options { width: 280px; flex: none; display: flex; flex-direction: column; gap: var(--gap); overflow-y: auto; }
 .opt { padding: var(--pad); display: flex; flex-direction: column; gap: 8px; }

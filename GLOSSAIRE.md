@@ -6,6 +6,11 @@
 - **Famille** (`kind`) : type de fichier d'entrée (image, txt, md, pdf, epub, audio, video).
 - **Même format** (`same`) : cible audio qui garde le format d'entrée (découpe sans réencodage).
 - **Passage** (`cut`) : début et fin à extraire d'un audio, propres à chaque ligne.
+- **Éditeur de découpe** (`editor`) : fenêtre avec l'onde d'un audio, pour choisir les zones.
+- **Onde** (`peaks`) : forme du son, crête par tranche de temps.
+- **Zone** (`zone`) : plage tracée à la souris dans l'éditeur.
+- **Découpe** (`edit`) : les zones d'une ligne et leur effet (`mode` : garder `keep` ou supprimer `delete`).
+- **Morceau gardé** (`kept`) : partie du son conservée ; les morceaux sont mis bout à bout.
 - **Débit** (`bitrate`) : qualité du MP3, en kbit/s.
 - **Aperçu** (`preview`) : fenêtre de lecture d'un EPUB.
 - **Chapitre** (`chapter`) : un fichier de l'ordre de lecture d'un EPUB (affiché seul dans l'aperçu).

@@ -12,7 +12,8 @@ import { convertImage, targetSize } from './converters/images';
 import { bodySize, groupLines, headingLevel, renderPages } from './converters/pdfToText';
 import { mdToEpub } from './converters/mdToEpub';
 import { spawnSync } from 'node:child_process';
-import { checkCut, ffmpegPath, parseDuration, probe } from './converters/audio';
+import { audioPeaks, checkCut, checkCuts, ffmpegPath, parseDuration, probe } from './converters/audio';
+import { keptZones, normalizeZones, totalLength } from '../shared/audioEdit';
 import { runJob, writeUnique } from './jobs';
 import { IMAGE_TARGETS, formatTime, kindOf, outputExt, parseTime, targetsFor } from '../shared/formats';
 import { DEFAULT_OPTIONS } from '../shared/types';
@@ -182,11 +183,11 @@ test('audio : WAV → MP3 entier puis passage, découpe même format, vidéo →
   assert.equal(path.basename(full), 'son.mp3');
   assert.ok(Math.abs((await probe(full)).duration! - 6) < 0.2);
 
-  const part = await runJob({ id: '2', file: wav, target: 'mp3', cut: { start: 1, end: 3 } }, dir, opts, () => undefined);
+  const part = await runJob({ id: '2', file: wav, target: 'mp3', cuts: [{ start: 1, end: 3 }] }, dir, opts, () => undefined);
   assert.equal(path.basename(part), 'son (2).mp3');
   assert.ok(Math.abs((await probe(part)).duration! - 2) < 0.2);
 
-  const same = await runJob({ id: '3', file: wav, target: 'same', cut: { start: 4 } }, dir, opts, () => undefined);
+  const same = await runJob({ id: '3', file: wav, target: 'same', cuts: [{ start: 4 }] }, dir, opts, () => undefined);
   assert.equal(path.basename(same), 'son (2).wav');
   assert.ok(Math.abs((await probe(same)).duration! - 2) < 0.1);
 
@@ -200,4 +201,39 @@ test('audio : WAV → MP3 entier puis passage, découpe même format, vidéo →
 
   const mute = makeMedia(path.join(dir, 'muet.mp4'), ['-f', 'lavfi', '-i', 'color=c=black:s=64x64:d=1', '-c:v', 'mpeg4']);
   await assert.rejects(runJob({ id: '6', file: mute, target: 'mp3' }, dir, opts, () => undefined), /pas de son/);
+});
+
+test('éditeur : zones gardées ou supprimées, temps précis', () => {
+  assert.deepEqual(normalizeZones([{ start: 5, end: 3 }, { start: 1, end: 2 }, { start: 2, end: 4 }, { start: 9, end: 20 }, { start: 6, end: 6.01 }], 10),
+    [{ start: 1, end: 5 }, { start: 9, end: 10 }]);
+  assert.deepEqual(keptZones({ mode: 'keep', zones: [] }, 10), [{ start: 0, end: 10 }]);
+  assert.deepEqual(keptZones({ mode: 'keep', zones: [{ start: 6, end: 8 }, { start: 1, end: 2 }] }, 10), [{ start: 1, end: 2 }, { start: 6, end: 8 }]);
+  assert.deepEqual(keptZones({ mode: 'delete', zones: [{ start: 2, end: 3 }, { start: 8, end: 10 }] }, 10), [{ start: 0, end: 2 }, { start: 3, end: 8 }]);
+  assert.deepEqual(keptZones({ mode: 'delete', zones: [{ start: 0, end: 10 }] }, 10), []);
+  assert.equal(totalLength([{ start: 0, end: 2 }, { start: 3, end: 8 }]), 7);
+  assert.equal(formatTime(90.46, true), '1:30,5');
+  assert.equal(formatTime(90, true), '1:30');
+  assert.equal(parseTime(formatTime(61.2, true)), 61.2);
+  assert.deepEqual(checkCuts([{ start: 4, end: 5 }, { start: 0, end: 1 }], 6), [{ start: 0, length: 1 }, { start: 4, length: 1 }]);
+  assert.throws(() => checkCuts([{ start: 0, end: 3 }, { start: 2, end: 4 }], 6), /chevauchent/);
+});
+
+test('audio : plusieurs morceaux mis bout à bout (MP3 et même format), onde', async () => {
+  const dir = tmp();
+  const wav = makeMedia(path.join(dir, 'son.wav'), ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=6']);
+  const opts = { ...DEFAULT_OPTIONS, audio: { bitrate: 128 } };
+  const cuts = [{ start: 0, end: 1 }, { start: 3, end: 5 }];
+
+  const mp3 = await runJob({ id: '1', file: wav, target: 'mp3', cuts }, dir, opts, () => undefined);
+  assert.ok(Math.abs((await probe(mp3)).duration! - 3) < 0.2, 'MP3 : 1 s + 2 s');
+  const same = await runJob({ id: '2', file: wav, target: 'same', cuts }, dir, opts, () => undefined);
+  assert.equal(path.basename(same), 'son (2).wav');
+  assert.ok(Math.abs((await probe(same)).duration! - 3) < 0.1, 'WAV : 1 s + 2 s');
+  const mp3Same = await runJob({ id: '3', file: mp3, target: 'same', cuts: [{ start: 0, end: 0.5 }, { start: 2, end: 3 }] }, dir, opts, () => undefined);
+  assert.ok(Math.abs((await probe(mp3Same)).duration! - 1.5) < 0.15, 'MP3 sans réencodage : 0,5 s + 1 s');
+
+  const { peaks, perSecond } = await audioPeaks(wav, 6);
+  assert.equal(perSecond, 100);
+  assert.ok(Math.abs(peaks.length - 600) <= 2, `600 tranches attendues, ${peaks.length}`);
+  assert.ok(Math.min(...peaks.subarray(10, 590)) > 10, 'onde non vide');
 });

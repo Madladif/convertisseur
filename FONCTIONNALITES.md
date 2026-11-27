@@ -62,6 +62,21 @@
 - Durée affichée sur la ligne ; lecteur « Écouter » avec « Début ici » / « Fin ici ».
 - Fichier sans son : erreur claire. FFmpeg embarqué dans l'app.
 
+## Éditeur de découpe audio
+
+- Bouton « ✂ Éditer » sur une ligne audio ou vidéo (son seulement) : fenêtre séparée, une par ligne.
+- Onde du son (calculée par FFmpeg), règle des temps, morceaux gardés en couleur.
+- Glisser sur l'onde : nouvelle zone ; plusieurs zones possibles ; bords ajustables à la souris.
+- Clic sur une zone : la retire ; clic ailleurs : place la lecture.
+- Bascule « Garder la sélection » / « Supprimer la sélection ».
+- Liste des zones avec leurs temps (dixièmes de seconde) ; temps aussi affichés sous l'onde.
+- Zoom : molette (autour du pointeur), boutons －／＋, « Tout voir » ; Maj + molette ou barre : défiler.
+- « ▶ Lecture » depuis le curseur ; « ▶ Écouter le résultat » saute les zones supprimées ; Espace : lecture / pause.
+- « Valider » : un seul morceau gardé remplit début / fin de la ligne ; plusieurs : « N morceaux gardés » (✖ pour effacer).
+- Résultat : un seul fichier, morceaux mis bout à bout.
+- MP3 : coupes exactes ; « Même format » : sans réencodage, coupes à la trame près.
+- Format illisible par le lecteur intégré (ex. WMA, MKV, AVI) : onde et découpe utilisables, sans écoute.
+
 ## Application
 
 - Toujours en thème sombre.

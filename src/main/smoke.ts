@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ffmpegPath, probe } from './converters/audio';
+import { audioPeaks, ffmpegPath, probe } from './converters/audio';
 import { mdToEpub } from './converters/mdToEpub';
 import { pdfToText } from './converters/pdfToText';
 import { textToPdf } from './converters/textToPdf';
@@ -83,6 +83,33 @@ async function main(): Promise<void> {
   fs.writeFileSync(path.join(__dirname, '..', 'apercu.png'), (await pv.webContents.capturePage()).toPNG());
   log('page :', where);
   if (!pageText.includes('Deuxième chapitre') || !where.startsWith('2 / 2')) throw new Error('aperçu : chapitre non affiché');
+
+  // Éditeur de découpe : onde calculée, zone tracée à la souris, puis mode « supprimer ».
+  if (!listText.includes('Éditer')) throw new Error('liste : bouton « Éditer » absent');
+  const dur = (await probe(wav)).duration!;
+  const wave = await audioPeaks(wav, dur);
+  ipcMain.handle('editor:data', () => ({ name: 'son.wav', file: wav, duration: dur, peaks: wave.peaks, peaksPerSecond: wave.perSecond, edit: { mode: 'keep', zones: [] } }));
+  const ed = new BrowserWindow({ show: false, width: 1100, height: 560, webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true } });
+  await ed.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { hash: 'editor' });
+  await new Promise((r) => setTimeout(r, 1200));
+  const dragJs = `(() => {
+    const c = document.querySelector('.editor__canvas'); const r = c.getBoundingClientRect(); const y = r.top + r.height / 2;
+    c.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: r.left + r.width * 0.25, clientY: y }));
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + r.width * 0.5, clientY: y }));
+    window.dispatchEvent(new MouseEvent('mouseup', { clientX: r.left + r.width * 0.5, clientY: y }));
+  })()`;
+  await ed.webContents.executeJavaScript(dragJs);
+  await new Promise((r) => setTimeout(r, 300));
+  const zonesText: string = await ed.webContents.executeJavaScript('document.querySelector("#zone-editeur-zones")?.innerText ?? ""');
+  const keepText: string = await ed.webContents.executeJavaScript('document.querySelector("#editeur-resultat").innerText');
+  await ed.webContents.executeJavaScript('[...document.querySelectorAll(".m-seg button")].find((b) => b.textContent.includes("Supprimer")).click()');
+  await new Promise((r) => setTimeout(r, 300));
+  const delText: string = await ed.webContents.executeJavaScript('document.querySelector("#editeur-resultat").innerText');
+  ed.show();
+  await new Promise((r) => setTimeout(r, 500));
+  fs.writeFileSync(path.join(__dirname, '..', 'editeur.png'), (await ed.webContents.capturePage()).toPNG());
+  log('--- éditeur ---\nzones :', zonesText, '\ngarder :', keepText, '\nsupprimer :', delText);
+  if (!zonesText.includes('0:01') || !keepText.includes('0:01') || !delText.includes('2 morceaux')) throw new Error('éditeur : zone non tracée');
   log('SMOKE OK');
 }
 

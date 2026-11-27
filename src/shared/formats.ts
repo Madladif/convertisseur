@@ -85,8 +85,12 @@ export function parseTime(text: string): number | undefined {
   return parts.reduce((acc, p) => acc * 60 + p, 0);
 }
 
-/** Écrit une durée en « m:ss » ou « h:mm:ss ». */
-export function formatTime(seconds: number): string {
+/** Écrit une durée en « m:ss » ou « h:mm:ss » ; precise : dixièmes si besoin (« 1:30,5 », relu par parseTime). */
+export function formatTime(seconds: number, precise = false): string {
+  if (precise) {
+    const tenths = Math.max(0, Math.round(seconds * 10));
+    return formatTime(Math.floor(tenths / 10)) + (tenths % 10 ? ',' + (tenths % 10) : '');
+  }
   const total = Math.max(0, Math.round(seconds));
   const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
   const pad = (n: number) => String(n).padStart(2, '0');

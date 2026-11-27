@@ -4,6 +4,8 @@ import {
   type ImageFormat, type Kind, type Target,
 } from '../shared/formats';
 import { DEFAULT_OPTIONS, type ConvertOptions, type Cut, type JobUpdate } from '../shared/types';
+import { keptZones, totalLength, type AudioEdit } from '../shared/audioEdit';
+import { fileUrl } from './fileUrl';
 import type { UpdateDialog } from '../modules/mise-a-jour-auto/adapter';
 import { checkUpdate } from '../modules/mise-a-jour-auto/update-ui';
 import { makeUpdateAdapter } from './updateAdapter';
@@ -25,6 +27,8 @@ interface Item {
   duration?: number;
   start: string;
   end: string;
+  /** Découpe de l'éditeur quand elle garde plusieurs morceaux (sinon : début / fin ci-dessus). */
+  edit?: AudioEdit;
 }
 
 const KIND_LABEL: Record<Kind, string> = { image: 'Image', txt: 'Texte', md: 'Markdown', pdf: 'PDF', epub: 'EPUB', audio: 'Audio', video: 'Vidéo' };
@@ -55,21 +59,39 @@ function formatSize(n: number): string {
 }
 const basename = (f: string) => f.split(/[\\/]/).pop() ?? f;
 
-/** Adresse file:// d'un chemin Windows (lecteur audio). */
-function fileUrl(file: string): string {
-  const unc = file.startsWith('\\\\');
-  const parts = file.replace(/\\/g, '/').replace(/^\/+/, '').split('/');
-  const enc = parts.map((p, i) => (i === 0 && /^[A-Za-z]:$/.test(p) ? p : encodeURIComponent(p))).join('/');
-  return unc ? `file://${enc}` : `file:///${enc}`;
-}
-
-/** Passage d'une ligne audio, prêt à envoyer (NaN si saisie invalide : le côté main renvoie une erreur claire). */
-const cutOf = (it: Item): Cut | undefined => {
+/** Passages d'une ligne audio, prêts à envoyer (NaN si saisie invalide : le côté main renvoie une erreur claire). */
+const cutsOf = (it: Item): Cut[] | undefined => {
   if (!isMedia(it.kind)) return undefined;
+  if (it.edit && it.duration !== undefined) return keptZones(it.edit, it.duration);
   const start = parseTime(it.start), end = parseTime(it.end);
-  return start === undefined && end === undefined ? undefined : { start, end };
+  return start === undefined && end === undefined ? undefined : [{ start, end }];
 };
 const badTime = (s: string) => Number.isNaN(parseTime(s));
+
+/** Découpe de départ de l'éditeur : celle de la ligne, ou le passage saisi (une zone gardée). */
+function editOf(it: Item): AudioEdit {
+  if (it.edit) return it.edit;
+  const start = parseTime(it.start), end = parseTime(it.end);
+  const ok = (v: number | undefined) => v === undefined || Number.isFinite(v);
+  if ((start === undefined && end === undefined) || !ok(start) || !ok(end) || it.duration === undefined) return { mode: 'keep', zones: [] };
+  return { mode: 'keep', zones: [{ start: start ?? 0, end: end ?? it.duration }] };
+}
+
+/**
+ * Découpe validée dans l'éditeur, appliquée à la ligne :
+ * un seul morceau gardé remplit début / fin ; plusieurs morceaux restent en découpe (« 3 morceaux »).
+ */
+function applyEdit(it: Item, edit: AudioEdit): Partial<Item> {
+  const duration = it.duration ?? Infinity;
+  const kept = keptZones(edit, duration);
+  if (kept.length > 1) return { edit, start: '', end: '' };
+  const z = kept[0];
+  return {
+    edit: undefined,
+    start: z && z.start >= 0.05 ? formatTime(z.start, true) : '',
+    end: z && z.end <= duration - 0.05 ? formatTime(z.end, true) : '',
+  };
+}
 
 export function App() {
   const saved = useMemo(loadSaved, []);
@@ -104,6 +126,12 @@ export function App() {
   // Suivi des conversions.
   useEffect(() => window.api.onJobUpdate((u: JobUpdate) => {
     setItems((list) => list.map((it) => (it.id === u.id ? { ...it, status: u.status, progress: u.progress, output: u.output ?? it.output, outputSize: u.outputSize ?? it.outputSize, error: u.error } : it)));
+  }), []);
+
+  // Découpe validée dans un éditeur (ignorée si la ligne a été retirée ou convertie entre-temps).
+  useEffect(() => window.api.onEditorResult((r) => {
+    setItems((list) => list.map((it) => (it.id === r.id && (it.status === 'idle' || it.status === 'error' || it.status === 'cancelled')
+      ? { ...it, ...applyEdit(it, r.edit), status: 'idle', error: undefined } : it)));
   }), []);
 
   // Mise à jour au démarrage.
@@ -166,7 +194,7 @@ export function App() {
     if (!todo.length || running) return;
     setRunning(true);
     setNotice('');
-    const jobs = todo.map((i) => ({ id: i.id, file: i.file, target: i.target, cut: cutOf(i) }));
+    const jobs = todo.map((i) => ({ id: i.id, file: i.file, target: i.target, cuts: cutsOf(i) }));
     setItems((list) => list.map((i) => (todo.includes(i) ? { ...i, status: 'queued', progress: 0, error: undefined } : i)));
     try { await window.api.run({ jobs, outputDir, options }); } catch (e) { setNotice(e instanceof Error ? e.message : String(e)); }
     setRunning(false);
@@ -175,8 +203,9 @@ export function App() {
   const hasKind = (k: Kind) => items.some((i) => i.kind === k);
   const setItem = (id: string, patch: Partial<Item>) => setItems((l) => l.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   const preview = (file: string) => window.api.preview(file).catch((e) => setNotice(e instanceof Error ? e.message : String(e)));
+  const openEditor = (it: Item) => window.api.openEditor({ id: it.id, file: it.file, edit: editOf(it) }).catch((e) => setNotice(e instanceof Error ? e.message : String(e)));
   /** Relève le temps du lecteur dans le début ou la fin du passage. */
-  const markTime = (it: Item, field: 'start' | 'end') => { if (player.current) setItem(it.id, { [field]: formatTime(player.current.currentTime) }); };
+  const markTime = (it: Item, field: 'start' | 'end') => { if (player.current) setItem(it.id, { [field]: formatTime(player.current.currentTime, true) }); };
   const hasPdfOut = items.some((i) => i.target === 'pdf');
   const r = options.resize;
   const setResize = (patch: Partial<ConvertOptions['resize']>) => setOptions((o) => ({ ...o, resize: { ...o.resize, ...patch } }));
@@ -259,23 +288,35 @@ export function App() {
                   {isMedia(it.kind) && (
                     <div className="job__audio">
                       <span className="job__kind">Passage</span>
-                      <label className="job__time">de
-                        <input className={`m-field ${badTime(it.start) ? 'job__time--bad' : ''}`} value={it.start} placeholder="0:00"
-                          disabled={running || it.status === 'done'} onChange={(e) => setItem(it.id, { start: e.target.value })} />
-                      </label>
-                      <label className="job__time">à
-                        <input className={`m-field ${badTime(it.end) ? 'job__time--bad' : ''}`} value={it.end}
-                          placeholder={it.duration !== undefined ? formatTime(it.duration) : 'fin'}
-                          disabled={running || it.status === 'done'} onChange={(e) => setItem(it.id, { end: e.target.value })} />
-                      </label>
+                      {it.edit && it.duration !== undefined ? (
+                        <span className="job__zones">
+                          {(() => { const k = keptZones(it.edit, it.duration); return `${k.length} morceaux gardés · ${formatTime(totalLength(k), true)}`; })()}
+                          <button className="m-icon-btn" title="Effacer la découpe (tout le fichier)" disabled={running || it.status === 'done'}
+                            onClick={() => setItem(it.id, { edit: undefined })}>✖</button>
+                        </span>
+                      ) : (
+                        <>
+                          <label className="job__time">de
+                            <input className={`m-field ${badTime(it.start) ? 'job__time--bad' : ''}`} value={it.start} placeholder="0:00"
+                              disabled={running || it.status === 'done'} onChange={(e) => setItem(it.id, { start: e.target.value })} />
+                          </label>
+                          <label className="job__time">à
+                            <input className={`m-field ${badTime(it.end) ? 'job__time--bad' : ''}`} value={it.end}
+                              placeholder={it.duration !== undefined ? formatTime(it.duration) : 'fin'}
+                              disabled={running || it.status === 'done'} onChange={(e) => setItem(it.id, { end: e.target.value })} />
+                          </label>
+                        </>
+                      )}
+                      <button className="m-btn m-btn--ghost job__link" title="Onde du son : choisir à la souris les zones à garder ou à supprimer"
+                        disabled={running || it.status === 'done' || it.duration === undefined} onClick={() => void openEditor(it)}>✂ Éditer</button>
                       <button className="m-btn m-btn--ghost job__link" onClick={() => setPlaying(playing === it.id ? null : it.id)}>
                         {playing === it.id ? '■ Fermer le lecteur' : '▶ Écouter'}
                       </button>
                       {playing === it.id && (
                         <div className="job__player">
                           <audio ref={player} controls autoPlay src={fileUrl(it.file)} />
-                          <button className="m-btn m-btn--ghost job__link" disabled={it.status === 'done'} onClick={() => markTime(it, 'start')}>Début ici</button>
-                          <button className="m-btn m-btn--ghost job__link" disabled={it.status === 'done'} onClick={() => markTime(it, 'end')}>Fin ici</button>
+                          <button className="m-btn m-btn--ghost job__link" disabled={it.status === 'done' || !!it.edit} onClick={() => markTime(it, 'start')}>Début ici</button>
+                          <button className="m-btn m-btn--ghost job__link" disabled={it.status === 'done' || !!it.edit} onClick={() => markTime(it, 'end')}>Fin ici</button>
                         </div>
                       )}
                     </div>
@@ -346,7 +387,8 @@ export function App() {
               </select>
             </label>
             <p className="opt__hint">Passage à extraire : début et fin sur chaque ligne (m:ss), vides = tout le fichier.</p>
-            <p className="opt__hint">« Même format » découpe sans réencoder (sans perte) ; il faut un passage.</p>
+            <p className="opt__hint">« ✂ Éditer » : onde du son, zones à garder ou à supprimer à la souris ; les morceaux gardés sont mis bout à bout.</p>
+            <p className="opt__hint">« Même format » découpe sans réencoder (sans perte, coupes à quelques centièmes près) ; il faut un passage.</p>
           </div>
         </aside>
       </main>

@@ -33,7 +33,7 @@ async function convertToFile(job: JobRequest, outputDir: string, options: Conver
   const output = writeUnique(outputDir, baseName(job.file), outputExt(job.file, job.target));
   try {
     const bitrate = AUDIO_BITRATES.includes(options.audio?.bitrate) ? options.audio.bitrate : DEFAULT_OPTIONS.audio.bitrate;
-    await convertAudio(job.file, job.target, output, bitrate, job.cut, onProgress);
+    await convertAudio(job.file, job.target, output, bitrate, Array.isArray(job.cuts) ? job.cuts : undefined, onProgress);
     return output;
   } catch (e) {
     fs.rmSync(output, { force: true });

@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { INPUT_EXT, kindOf } from '../shared/formats';
 import sharp from 'sharp';
-import type { EpubData, FileInfo, RunRequest } from '../shared/types';
-import { probe } from './converters/audio';
+import type { AudioEdit } from '../shared/audioEdit';
+import type { EditorData, EditorOpen, EditorResult, EpubData, FileInfo, RunRequest } from '../shared/types';
+import { audioPeaks, probe } from './converters/audio';
 import { installUpdate } from '../modules/mise-a-jour-auto/installer';
 import { findUpdate, getUpdateInfo } from '../modules/mise-a-jour-auto/updater';
 import { JobRunner } from './jobs';
@@ -29,30 +30,55 @@ function createWindow(): void {
   // Un lien ou un fichier lâché dans la fenêtre ne doit jamais la faire naviguer.
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  // Les fenêtres d'aperçu se ferment avec la fenêtre principale (l'app quitte sur window-all-closed).
+  // Les fenêtres d'aperçu et d'éditeur se ferment avec la fenêtre principale (l'app quitte sur window-all-closed).
   win.on('closed', () => {
     win = null;
-    for (const w of previews.keys()) if (!w.isDestroyed()) w.close();
+    for (const w of [...previews.keys(), ...editors.keys()]) if (!w.isDestroyed()) w.close();
   });
 }
 
 /** Fenêtres d'aperçu EPUB ouvertes, avec le fichier de chacune. */
 const previews = new Map<BrowserWindow, string>();
+/** Fenêtres de l'éditeur de découpe, avec la ligne de chacune. */
+const editors = new Map<BrowserWindow, EditorOpen>();
+
+/** Fenêtre secondaire : même page que la principale, adresse « #hash ». */
+function childWindow(hash: string, title: string, width: number, height: number): BrowserWindow {
+  const w = new BrowserWindow({
+    width, height, minWidth: 560, minHeight: 420,
+    title, backgroundColor: '#1c1c1c',
+    icon: path.join(__dirname, '..', '..', 'build', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  void w.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { hash });
+  w.webContents.on('will-navigate', (e) => e.preventDefault());
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  return w;
+}
 
 /** Ouvre un EPUB dans une fenêtre séparée (ou ramène celle qui l'affiche déjà). */
 function openPreview(file: string): void {
   for (const [w, f] of previews) if (f === file && !w.isDestroyed()) { w.focus(); return; }
-  const w = new BrowserWindow({
-    width: 900, height: 720, minWidth: 560, minHeight: 420,
-    title: `Aperçu : ${path.basename(file)}`, backgroundColor: '#1c1c1c',
-    icon: path.join(__dirname, '..', '..', 'build', 'icon.png'),
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
-  });
+  const w = childWindow('preview', `Aperçu : ${path.basename(file)}`, 900, 720);
   previews.set(w, file);
-  void w.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { hash: 'preview' });
-  w.webContents.on('will-navigate', (e) => e.preventDefault());
-  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.on('closed', () => previews.delete(w));
+}
+
+/** Ouvre l'éditeur de découpe d'une ligne (ou ramène celui qui est déjà ouvert pour elle). */
+function openEditor(req: EditorOpen): void {
+  for (const [w, r] of editors) if (r.id === req.id && !w.isDestroyed()) { w.focus(); return; }
+  const w = childWindow('editor', `Découpe : ${path.basename(req.file)}`, 1100, 560);
+  editors.set(w, req);
+  w.on('closed', () => editors.delete(w));
+}
+
+/** Découpe reçue de l'interface : seuls des nombres et un mode connu passent. */
+function cleanEdit(edit: AudioEdit): AudioEdit {
+  const zones = Array.isArray(edit?.zones) ? edit.zones : [];
+  return {
+    mode: edit?.mode === 'delete' ? 'delete' : 'keep',
+    zones: zones.filter((z) => Number.isFinite(z?.start) && Number.isFinite(z?.end)).map((z) => ({ start: z.start, end: z.end })),
+  };
 }
 
 function registerIpc(): void {
@@ -117,6 +143,31 @@ function registerIpc(): void {
     const file = w ? previews.get(w) : undefined;
     if (!file) throw new Error('Aucun EPUB pour cette fenêtre.');
     return { name: path.basename(file), data: fs.readFileSync(file) };
+  });
+  ipcMain.handle('editor:open', (_e, req: EditorOpen) => {
+    const kind = typeof req?.file === 'string' ? kindOf(req.file) : null;
+    if ((kind !== 'audio' && kind !== 'video') || !fs.existsSync(req.file)) throw new Error('Fichier audio introuvable.');
+    openEditor({ id: String(req.id), file: req.file, edit: cleanEdit(req.edit) });
+  });
+  // La fenêtre de l'éditeur demande son fichier : durée et onde calculées ici (FFmpeg).
+  ipcMain.handle('editor:data', async (e): Promise<EditorData> => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    const req = w ? editors.get(w) : undefined;
+    if (!req) throw new Error('Aucun fichier pour cette fenêtre.');
+    const info = await probe(req.file);
+    if (!info.hasAudio) throw new Error('Ce fichier ne contient pas de son.');
+    if (!info.duration) throw new Error('Durée du fichier illisible.');
+    const { peaks, perSecond } = await audioPeaks(req.file, info.duration);
+    return { name: path.basename(req.file), file: req.file, duration: info.duration, peaks, peaksPerSecond: perSecond, edit: req.edit };
+  });
+  // Découpe validée : renvoyée à la fenêtre principale, l'éditeur se ferme.
+  ipcMain.handle('editor:apply', (e, edit: AudioEdit) => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    const req = w ? editors.get(w) : undefined;
+    if (!w || !req) return;
+    const result: EditorResult = { id: req.id, edit: cleanEdit(edit) };
+    win?.webContents.send('editor:result', result);
+    w.close();
   });
   ipcMain.handle('update:info', () =>
     getUpdateInfo({ folder: publishFolder(), current: app.getVersion(), productName: PRODUCT, canInstall: canInstall() }));
