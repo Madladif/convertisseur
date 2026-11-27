@@ -11,8 +11,11 @@ import { encodeIco, extractIcoPng } from './converters/ico';
 import { convertImage, targetSize } from './converters/images';
 import { bodySize, groupLines, headingLevel, renderPages } from './converters/pdfToText';
 import { mdToEpub } from './converters/mdToEpub';
-import { writeUnique } from './jobs';
-import { IMAGE_TARGETS, kindOf, targetsFor } from '../shared/formats';
+import { spawnSync } from 'node:child_process';
+import { checkCut, ffmpegPath, parseDuration, probe } from './converters/audio';
+import { runJob, writeUnique } from './jobs';
+import { IMAGE_TARGETS, formatTime, kindOf, outputExt, parseTime, targetsFor } from '../shared/formats';
+import { DEFAULT_OPTIONS } from '../shared/types';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'convertisseur-test-'));
 const NO_RESIZE = { mode: 'none', lock: true } as const;
@@ -127,4 +130,74 @@ test('Markdown → EPUB : structure, images, table des matières, couverture', a
   assert.match(text, /<img src="images\/img1\.png" alt="dessin"\/>/);
   assert.ok(!text.includes('http://x.test'), 'image distante non embarquée');
   assert.match(text, /<br\/>/);
+});
+
+test('formats : audio, vidéo, EPUB', () => {
+  assert.equal(kindOf('a.FLAC'), 'audio');
+  assert.equal(kindOf('a.mkv'), 'video');
+  assert.equal(kindOf('a.epub'), 'epub');
+  assert.deepEqual(targetsFor('epub'), []);
+  assert.deepEqual(targetsFor('video'), ['mp3']);
+  assert.equal(outputExt('C:\\x\\chanson.ogg', 'same'), 'ogg');
+  assert.equal(outputExt('a.wav', 'mp3'), 'mp3');
+});
+
+test('temps : saisie et affichage', () => {
+  assert.equal(parseTime(''), undefined);
+  assert.equal(parseTime('90'), 90);
+  assert.equal(parseTime('1:30'), 90);
+  assert.equal(parseTime('1:02:03'), 3723);
+  assert.equal(parseTime('0:01,5'), 1.5);
+  assert.ok(Number.isNaN(parseTime('1:75')));
+  assert.ok(Number.isNaN(parseTime('abc')));
+  assert.equal(formatTime(90), '1:30');
+  assert.equal(formatTime(3723), '1:02:03');
+  assert.equal(parseDuration('  Duration: 00:03:12.45, start'), 192.45);
+});
+
+test('passage : contrôles', () => {
+  assert.deepEqual(checkCut(undefined, 10), { start: 0, length: 10 });
+  assert.deepEqual(checkCut({ start: 2, end: 5 }, 10), { start: 2, length: 3 });
+  assert.deepEqual(checkCut({ start: 2, end: 50 }, 10), { start: 2, length: 8 });
+  assert.throws(() => checkCut({ start: 5, end: 2 }, 10), /après le début/);
+  assert.throws(() => checkCut({ start: 12 }, 10), /dépasse/);
+  assert.throws(() => checkCut({ start: NaN }, 10), /invalide/);
+});
+
+/** Fabrique un fichier de test avec FFmpeg (sources lavfi : son sinusoïdal, image noire). */
+function makeMedia(file: string, args: string[]): string {
+  const r = spawnSync(ffmpegPath(), ['-hide_banner', '-nostdin', '-y', ...args, file], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return file;
+}
+
+test('audio : WAV → MP3 entier puis passage, découpe même format, vidéo → MP3', async () => {
+  const dir = tmp();
+  const wav = makeMedia(path.join(dir, 'son.wav'), ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=6']);
+  assert.ok(Math.abs((await probe(wav)).duration! - 6) < 0.1);
+  const opts = { ...DEFAULT_OPTIONS, audio: { bitrate: 128 } };
+  const progress: number[] = [];
+
+  const full = await runJob({ id: '1', file: wav, target: 'mp3' }, dir, opts, (p) => progress.push(p));
+  assert.equal(path.basename(full), 'son.mp3');
+  assert.ok(Math.abs((await probe(full)).duration! - 6) < 0.2);
+
+  const part = await runJob({ id: '2', file: wav, target: 'mp3', cut: { start: 1, end: 3 } }, dir, opts, () => undefined);
+  assert.equal(path.basename(part), 'son (2).mp3');
+  assert.ok(Math.abs((await probe(part)).duration! - 2) < 0.2);
+
+  const same = await runJob({ id: '3', file: wav, target: 'same', cut: { start: 4 } }, dir, opts, () => undefined);
+  assert.equal(path.basename(same), 'son (2).wav');
+  assert.ok(Math.abs((await probe(same)).duration! - 2) < 0.1);
+
+  await assert.rejects(runJob({ id: '4', file: wav, target: 'same' }, dir, opts, () => undefined), /indique un passage/);
+  assert.ok(!fs.existsSync(path.join(dir, 'son (3).wav')), 'fichier réservé supprimé après échec');
+
+  const mp4 = makeMedia(path.join(dir, 'film.mp4'), ['-f', 'lavfi', '-i', 'color=c=black:s=64x64:d=3', '-f', 'lavfi', '-i', 'sine=duration=3', '-c:v', 'mpeg4', '-c:a', 'aac', '-shortest']);
+  const fromVideo = await runJob({ id: '5', file: mp4, target: 'mp3' }, dir, opts, () => undefined);
+  const info = await probe(fromVideo);
+  assert.ok(info.hasAudio && Math.abs(info.duration! - 3) < 0.2);
+
+  const mute = makeMedia(path.join(dir, 'muet.mp4'), ['-f', 'lavfi', '-i', 'color=c=black:s=64x64:d=1', '-c:v', 'mpeg4']);
+  await assert.rejects(runJob({ id: '6', file: mute, target: 'mp3' }, dir, opts, () => undefined), /pas de son/);
 });

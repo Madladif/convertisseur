@@ -6,6 +6,8 @@
 - Plusieurs fichiers à la fois, de types mélangés.
 - Chaque ligne a son format de sortie.
 - « Images vers » change le format de toutes les images de la liste.
+- Miniature des images en entrée ; poids du fichier en entrée et en sortie (o, Ko, Mo, Go).
+- Dupliquer une ligne : même source, autre format (ou autre passage audio).
 - Retrait d'une ligne, des terminés, ou de toute la liste.
 
 ## Conversion par lot
@@ -14,7 +16,8 @@
 - « Annuler la suite » : le fichier en cours se termine, les suivants sont annulés.
 - Dossier de sortie au choix (défaut : Documents\Convertisseur).
 - Jamais d'écrasement : un nom déjà pris devient « nom (2).ext ».
-- « Afficher le fichier » ouvre l'Explorateur sur le résultat.
+- « Ouvrir le fichier » ouvre le résultat avec le logiciel par défaut.
+- Corbeille : supprime le fichier créé (corbeille Windows) et remet la ligne en attente.
 
 ## Images
 
@@ -41,8 +44,26 @@
 - Images locales embarquées ; images distantes non téléchargées.
 - Table des matières depuis les titres.
 
+## Aperçu EPUB
+
+- Bouton « Aperçu » sur un EPUB créé, ou sur un .epub ajouté à la liste (aperçu seulement, pas de conversion).
+- Fenêtre séparée, une par livre ; fermée avec la fenêtre principale.
+- Couverture en premier, puis un chapitre à la fois ; table des matières à gauche.
+- Précédent / Suivant, et flèches gauche / droite du clavier.
+- Images et styles du livre affichés ; scripts ignorés ; liens externes inactifs.
+- EPUB 3 (nav) et EPUB 2 (toc.ncx).
+
+## Audio
+
+- Entrées : MP3, WAV, FLAC, OGG, M4A, AAC, OPUS, WMA ; son des vidéos MP4, MKV, MOV, AVI.
+- Sortie MP3 au débit choisi (96, 128, 192, 256, 320 kbit/s ; défaut 192).
+- « Même format » (audio seulement) : découpe sans réencodage, sans perte ; il faut un passage.
+- Passage par ligne : début et fin (m:ss, h:mm:ss ou secondes) ; vides = tout le fichier.
+- Durée affichée sur la ligne ; lecteur « Écouter » avec « Début ici » / « Fin ici ».
+- Fichier sans son : erreur claire. FFmpeg embarqué dans l'app.
+
 ## Application
 
-- Thème sombre / clair, mémorisé avec les réglages.
+- Toujours en thème sombre.
 - Mise à jour automatique au démarrage (dossier `release\`, version installée seulement).
-- Une seule fenêtre à la fois.
+- Une seule fenêtre principale à la fois.

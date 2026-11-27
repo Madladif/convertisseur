@@ -28,22 +28,37 @@ export interface EpubOptions {
   cover: string;
 }
 
+export interface AudioOptions {
+  /** Débit MP3 en kbit/s. */
+  bitrate: number;
+}
+
 export interface ConvertOptions {
   resize: ResizeOptions;
   pdf: PdfOptions;
   epub: EpubOptions;
+  audio: AudioOptions;
 }
 
 export const DEFAULT_OPTIONS: ConvertOptions = {
   resize: { mode: 'none', width: 0, height: 0, percent: 100, lock: true },
   pdf: { marginMm: 20 },
   epub: { title: '', author: '', language: 'fr', cover: '' },
+  audio: { bitrate: 192 },
 };
+
+/** Passage à extraire d'un audio, en secondes (borne absente = début ou fin du fichier). */
+export interface Cut {
+  start?: number;
+  end?: number;
+}
 
 export interface JobRequest {
   id: string;
   file: string;
   target: Target;
+  /** Audio et vidéo : passage à extraire (propre à chaque ligne). */
+  cut?: Cut;
 }
 
 export interface RunRequest {
@@ -72,6 +87,16 @@ export interface FileInfo {
   size: number;
   /** Miniature (image en data URL), absente si non disponible. */
   thumb?: string;
+  /** Audio et vidéo : durée en secondes (absente si illisible). */
+  duration?: number;
+}
+
+/** EPUB ouvert dans la fenêtre d'aperçu. */
+export interface EpubData {
+  /** Nom du fichier (titre de secours). */
+  name: string;
+  /** Contenu brut du fichier .epub. */
+  data: Uint8Array;
 }
 
 export interface UpdateInfoDto {
@@ -93,6 +118,10 @@ export interface Api {
   open(file: string): Promise<void>;
   trash(file: string): Promise<boolean>;
   info(file: string, thumb: boolean): Promise<FileInfo>;
+  /** Ouvre un EPUB dans une fenêtre d'aperçu. */
+  preview(file: string): Promise<void>;
+  /** Fenêtre d'aperçu : l'EPUB qu'elle doit afficher. */
+  previewData(): Promise<EpubData>;
   onJobUpdate(cb: (u: JobUpdate) => void): () => void;
   updateInfo(): Promise<UpdateInfoDto>;
   updateInstall(): Promise<void>;

@@ -2,9 +2,10 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { kindOf } from '../shared/formats';
+import { INPUT_EXT, kindOf } from '../shared/formats';
 import sharp from 'sharp';
-import type { FileInfo, RunRequest } from '../shared/types';
+import type { EpubData, FileInfo, RunRequest } from '../shared/types';
+import { probe } from './converters/audio';
 import { installUpdate } from '../modules/mise-a-jour-auto/installer';
 import { findUpdate, getUpdateInfo } from '../modules/mise-a-jour-auto/updater';
 import { JobRunner } from './jobs';
@@ -28,7 +29,30 @@ function createWindow(): void {
   // Un lien ou un fichier lâché dans la fenêtre ne doit jamais la faire naviguer.
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.on('closed', () => { win = null; });
+  // Les fenêtres d'aperçu se ferment avec la fenêtre principale (l'app quitte sur window-all-closed).
+  win.on('closed', () => {
+    win = null;
+    for (const w of previews.keys()) if (!w.isDestroyed()) w.close();
+  });
+}
+
+/** Fenêtres d'aperçu EPUB ouvertes, avec le fichier de chacune. */
+const previews = new Map<BrowserWindow, string>();
+
+/** Ouvre un EPUB dans une fenêtre séparée (ou ramène celle qui l'affiche déjà). */
+function openPreview(file: string): void {
+  for (const [w, f] of previews) if (f === file && !w.isDestroyed()) { w.focus(); return; }
+  const w = new BrowserWindow({
+    width: 900, height: 720, minWidth: 560, minHeight: 420,
+    title: `Aperçu : ${path.basename(file)}`, backgroundColor: '#1c1c1c',
+    icon: path.join(__dirname, '..', '..', 'build', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  previews.set(w, file);
+  void w.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { hash: 'preview' });
+  w.webContents.on('will-navigate', (e) => e.preventDefault());
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  w.on('closed', () => previews.delete(w));
 }
 
 function registerIpc(): void {
@@ -37,7 +61,7 @@ function registerIpc(): void {
       title: 'Choisir des fichiers à convertir',
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Fichiers pris en charge', extensions: ['png', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'tif', 'tiff', 'bmp', 'ico', 'svg', 'txt', 'md', 'markdown', 'pdf'] },
+        { name: 'Fichiers pris en charge', extensions: INPUT_EXT },
       ],
     });
     return r.canceled ? [] : r.filePaths.filter((f) => kindOf(f));
@@ -77,7 +101,22 @@ function registerIpc(): void {
         info.thumb = 'data:image/png;base64,' + buf.toString('base64');
       } catch { /* format non lisible (ex. ICO) : pas de miniature */ }
     }
+    const kind = kindOf(file);
+    if (kind === 'audio' || kind === 'video') {
+      try { info.duration = (await probe(file)).duration; } catch { /* durée inconnue */ }
+    }
     return info;
+  });
+  ipcMain.handle('epub:preview', (_e, file: string) => {
+    if (typeof file !== 'string' || kindOf(file) !== 'epub' || !fs.existsSync(file)) throw new Error('EPUB introuvable.');
+    openPreview(file);
+  });
+  // La fenêtre d'aperçu demande son EPUB : seul le fichier associé à cette fenêtre est lu.
+  ipcMain.handle('epub:data', (e): EpubData => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    const file = w ? previews.get(w) : undefined;
+    if (!file) throw new Error('Aucun EPUB pour cette fenêtre.');
+    return { name: path.basename(file), data: fs.readFileSync(file) };
   });
   ipcMain.handle('update:info', () =>
     getUpdateInfo({ folder: publishFolder(), current: app.getVersion(), productName: PRODUCT, canInstall: canInstall() }));

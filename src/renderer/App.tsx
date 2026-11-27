@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  IMAGE_TARGETS, TARGET_LABEL, kindOf, targetsFor,
+  AUDIO_BITRATES, IMAGE_TARGETS, TARGET_LABEL, extOf, formatTime, kindOf, parseTime, targetsFor,
   type ImageFormat, type Kind, type Target,
 } from '../shared/formats';
-import { DEFAULT_OPTIONS, type ConvertOptions, type JobUpdate } from '../shared/types';
+import { DEFAULT_OPTIONS, type ConvertOptions, type Cut, type JobUpdate } from '../shared/types';
 import type { UpdateDialog } from '../modules/mise-a-jour-auto/adapter';
 import { checkUpdate } from '../modules/mise-a-jour-auto/update-ui';
 import { makeUpdateAdapter } from './updateAdapter';
@@ -21,9 +21,17 @@ interface Item {
   size?: number;
   thumb?: string;
   error?: string;
+  /** Audio et vidéo : durée (s) et passage saisi (« m:ss », vide = début ou fin du fichier). */
+  duration?: number;
+  start: string;
+  end: string;
 }
 
-const KIND_LABEL: Record<Kind, string> = { image: 'Image', txt: 'Texte', md: 'Markdown', pdf: 'PDF' };
+const KIND_LABEL: Record<Kind, string> = { image: 'Image', txt: 'Texte', md: 'Markdown', pdf: 'PDF', epub: 'EPUB', audio: 'Audio', video: 'Vidéo' };
+const KIND_ICON: Record<Kind, string> = { image: '🖼', txt: '📄', md: '📄', pdf: '📄', epub: '📖', audio: '🎵', video: '🎬' };
+const isMedia = (k: Kind) => k === 'audio' || k === 'video';
+/** Ligne sans conversion possible (EPUB ajouté : aperçu seulement). */
+const previewOnly = (k: Kind) => targetsFor(k).length === 0;
 const STATUS_LABEL: Record<Item['status'], string> = {
   idle: '○ En attente', queued: '○ En file', running: '◔ En cours', done: '✔ Terminé', error: '✖ Erreur', cancelled: '– Annulé',
 };
@@ -47,6 +55,22 @@ function formatSize(n: number): string {
 }
 const basename = (f: string) => f.split(/[\\/]/).pop() ?? f;
 
+/** Adresse file:// d'un chemin Windows (lecteur audio). */
+function fileUrl(file: string): string {
+  const unc = file.startsWith('\\\\');
+  const parts = file.replace(/\\/g, '/').replace(/^\/+/, '').split('/');
+  const enc = parts.map((p, i) => (i === 0 && /^[A-Za-z]:$/.test(p) ? p : encodeURIComponent(p))).join('/');
+  return unc ? `file://${enc}` : `file:///${enc}`;
+}
+
+/** Passage d'une ligne audio, prêt à envoyer (NaN si saisie invalide : le côté main renvoie une erreur claire). */
+const cutOf = (it: Item): Cut | undefined => {
+  if (!isMedia(it.kind)) return undefined;
+  const start = parseTime(it.start), end = parseTime(it.end);
+  return start === undefined && end === undefined ? undefined : { start, end };
+};
+const badTime = (s: string) => Number.isNaN(parseTime(s));
+
 export function App() {
   const saved = useMemo(loadSaved, []);
   const [items, setItems] = useState<Item[]>([]);
@@ -54,7 +78,11 @@ export function App() {
     resize: { ...DEFAULT_OPTIONS.resize, ...saved.options?.resize },
     pdf: { ...DEFAULT_OPTIONS.pdf, ...saved.options?.pdf },
     epub: { ...DEFAULT_OPTIONS.epub, ...saved.options?.epub },
+    audio: { ...DEFAULT_OPTIONS.audio, ...saved.options?.audio },
   });
+  /** Ligne dont le lecteur audio est ouvert. */
+  const [playing, setPlaying] = useState<string | null>(null);
+  const player = useRef<HTMLAudioElement>(null);
   const [outputDir, setOutputDir] = useState(saved.outputDir ?? '');
   const [imageTarget, setImageTarget] = useState<ImageFormat>(saved.imageTarget ?? 'png');
   const [running, setRunning] = useState(false);
@@ -86,7 +114,7 @@ export function App() {
   // Poids et miniature du fichier d'entrée.
   const loadInfo = useCallback(async (it: Item) => {
     const info = await window.api.info(it.file, it.kind === 'image');
-    setItems((list) => list.map((x) => (x.file === it.file ? { ...x, size: info.size, thumb: info.thumb } : x)));
+    setItems((list) => list.map((x) => (x.file === it.file ? { ...x, size: info.size, thumb: info.thumb, duration: info.duration } : x)));
   }, []);
 
   const addFiles = useCallback((files: string[]) => {
@@ -95,8 +123,9 @@ export function App() {
     for (const file of files) {
       const kind = kindOf(file);
       if (!kind) { skipped++; continue; }
-      const target = kind === 'image' ? imageTarget : targetsFor(kind)[0];
-      fresh.push({ id: String(nextId++), file, name: basename(file), kind, target, status: 'idle', progress: 0 });
+      // EPUB ajouté : aucune conversion (aperçu seulement) ; « epub » sert juste de valeur de ligne.
+      const target = kind === 'image' ? imageTarget : targetsFor(kind)[0] ?? 'epub';
+      fresh.push({ id: String(nextId++), file, name: basename(file), kind, target, status: 'idle', progress: 0, start: '', end: '' });
     }
     setNotice(skipped ? `${skipped} fichier(s) ignoré(s) : format non pris en charge.` : '');
     const added = fresh.filter((f) => !items.some((l) => l.file === f.file && l.status === 'idle' && l.target === f.target));
@@ -132,18 +161,22 @@ export function App() {
     setItems((list) => list.map((it) => (it.kind === 'image' && it.status !== 'running' ? { ...it, target: t } : it)));
   };
 
-  const todo = items.filter((i) => i.status !== 'done');
+  const todo = items.filter((i) => i.status !== 'done' && !previewOnly(i.kind));
   const start = async () => {
     if (!todo.length || running) return;
     setRunning(true);
     setNotice('');
-    const jobs = todo.map((i) => ({ id: i.id, file: i.file, target: i.target }));
-    setItems((list) => list.map((i) => (i.status === 'done' ? i : { ...i, status: 'queued', progress: 0, error: undefined })));
+    const jobs = todo.map((i) => ({ id: i.id, file: i.file, target: i.target, cut: cutOf(i) }));
+    setItems((list) => list.map((i) => (todo.includes(i) ? { ...i, status: 'queued', progress: 0, error: undefined } : i)));
     try { await window.api.run({ jobs, outputDir, options }); } catch (e) { setNotice(e instanceof Error ? e.message : String(e)); }
     setRunning(false);
   };
 
   const hasKind = (k: Kind) => items.some((i) => i.kind === k);
+  const setItem = (id: string, patch: Partial<Item>) => setItems((l) => l.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  const preview = (file: string) => window.api.preview(file).catch((e) => setNotice(e instanceof Error ? e.message : String(e)));
+  /** Relève le temps du lecteur dans le début ou la fin du passage. */
+  const markTime = (it: Item, field: 'start' | 'end') => { if (player.current) setItem(it.id, { [field]: formatTime(player.current.currentTime) }); };
   const hasPdfOut = items.some((i) => i.target === 'pdf');
   const r = options.resize;
   const setResize = (patch: Partial<ConvertOptions['resize']>) => setOptions((o) => ({ ...o, resize: { ...o.resize, ...patch } }));
@@ -176,40 +209,77 @@ export function App() {
             <div className={`drop ${dragging ? 'drop--over' : ''}`} id="zone-drop">
               <div className="drop__icon">📂</div>
               <p className="drop__text">Glisse des fichiers ici</p>
-              <p className="drop__hint">Images (PNG, JPG, WebP, AVIF, GIF, TIFF, BMP, ICO, SVG), texte et Markdown, PDF</p>
+              <p className="drop__hint">Images (PNG, JPG, WebP, AVIF, GIF, TIFF, BMP, ICO, SVG), texte et Markdown, PDF, EPUB (aperçu), audio (MP3, WAV, FLAC, OGG, M4A, AAC, OPUS, WMA) et vidéo (MP4, MKV, MOV, AVI)</p>
             </div>
           ) : (
             <ul className="jobs">
               {items.map((it) => (
                 <li key={it.id} className={`job job--${it.status}`}>
                   <div className="job__main">
-                    <div className="job__thumb">{it.thumb ? <img src={it.thumb} alt="" /> : <span>{it.kind === 'image' ? '🖼' : '📄'}</span>}</div>
+                    <div className="job__thumb">{it.thumb ? <img src={it.thumb} alt="" /> : <span>{KIND_ICON[it.kind]}</span>}</div>
                     <div className="job__info">
                       <span className="job__name" title={it.file}>{it.name}</span>
-                      <span className="job__kind">{KIND_LABEL[it.kind]}{it.size !== undefined ? ' · ' + formatSize(it.size) : ''}</span>
+                      <span className="job__kind">
+                        {KIND_LABEL[it.kind]}
+                        {it.size !== undefined ? ' · ' + formatSize(it.size) : ''}
+                        {it.duration !== undefined ? ' · ' + formatTime(it.duration) : ''}
+                      </span>
                     </div>
                   </div>
-                  <select className="m-field job__target" value={it.target} disabled={running || it.status === 'done'}
-                    onChange={(e) => setItems((l) => l.map((x) => (x.id === it.id ? { ...x, target: e.target.value as Target } : x)))}>
-                    {targetsFor(it.kind).map((t) => <option key={t} value={t}>→ {TARGET_LABEL[t]}</option>)}
-                  </select>
+                  {previewOnly(it.kind) ? (
+                    <button className="m-btn job__target" onClick={() => void preview(it.file)}>👁 Aperçu</button>
+                  ) : (
+                    <select className="m-field job__target" value={it.target} disabled={running || it.status === 'done'}
+                      onChange={(e) => setItem(it.id, { target: e.target.value as Target })}>
+                      {targetsFor(it.kind).map((t) => (
+                        <option key={t} value={t}>→ {TARGET_LABEL[t]}{t === 'same' ? ` (.${extOf(it.file)})` : ''}</option>
+                      ))}
+                    </select>
+                  )}
                   <div className="job__state">
-                    <span className={`job__status job__status--${it.status}`}>{STATUS_LABEL[it.status]}</span>
+                    {previewOnly(it.kind)
+                      ? <span className="job__kind">Aperçu seulement</span>
+                      : <span className={`job__status job__status--${it.status}`}>{STATUS_LABEL[it.status]}</span>}
                     {it.status === 'running' && <progress className="job__bar" max={100} value={it.progress || undefined} />}
                     {it.status === 'error' && <span className="job__error" title={it.error}>{it.error}</span>}
                     {it.status === 'done' && it.output && (
                       <span className="job__result">
                         <button className="m-btn m-btn--ghost job__link" onClick={() => window.api.open(it.output!)}>Ouvrir le fichier</button>
+                        {extOf(it.output) === 'epub' && <button className="m-btn m-btn--ghost job__link" onClick={() => void preview(it.output!)}>Aperçu</button>}
                         {it.outputSize !== undefined && <span className="job__kind">{formatSize(it.outputSize)}</span>}
                       </span>
                     )}
                   </div>
                   <div className="job__actions">
-                    <button className="m-icon-btn" title="Dupliquer pour un autre format" disabled={running} onClick={() => duplicate(it)}>⧉</button>
+                    {!previewOnly(it.kind) && <button className="m-icon-btn" title="Dupliquer pour un autre format ou un autre passage" disabled={running} onClick={() => duplicate(it)}>⧉</button>}
                     {it.status === 'done' && it.output && <button className="m-icon-btn" title="Supprimer le fichier créé (corbeille)" disabled={running} onClick={() => void trashOutput(it)}>🗑</button>}
                     <button className="m-icon-btn" title="Retirer de la liste" disabled={running && (it.status === 'running' || it.status === 'queued')}
                       onClick={() => setItems((l) => l.filter((x) => x.id !== it.id))}>✖</button>
                   </div>
+                  {isMedia(it.kind) && (
+                    <div className="job__audio">
+                      <span className="job__kind">Passage</span>
+                      <label className="job__time">de
+                        <input className={`m-field ${badTime(it.start) ? 'job__time--bad' : ''}`} value={it.start} placeholder="0:00"
+                          disabled={running || it.status === 'done'} onChange={(e) => setItem(it.id, { start: e.target.value })} />
+                      </label>
+                      <label className="job__time">à
+                        <input className={`m-field ${badTime(it.end) ? 'job__time--bad' : ''}`} value={it.end}
+                          placeholder={it.duration !== undefined ? formatTime(it.duration) : 'fin'}
+                          disabled={running || it.status === 'done'} onChange={(e) => setItem(it.id, { end: e.target.value })} />
+                      </label>
+                      <button className="m-btn m-btn--ghost job__link" onClick={() => setPlaying(playing === it.id ? null : it.id)}>
+                        {playing === it.id ? '■ Fermer le lecteur' : '▶ Écouter'}
+                      </button>
+                      {playing === it.id && (
+                        <div className="job__player">
+                          <audio ref={player} controls autoPlay src={fileUrl(it.file)} />
+                          <button className="m-btn m-btn--ghost job__link" disabled={it.status === 'done'} onClick={() => markTime(it, 'start')}>Début ici</button>
+                          <button className="m-btn m-btn--ghost job__link" disabled={it.status === 'done'} onClick={() => markTime(it, 'end')}>Fin ici</button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
@@ -265,6 +335,18 @@ export function App() {
               {options.epub.cover && <button className="m-icon-btn" title="Retirer la couverture" onClick={() => setEpub({ cover: '' })}>✖</button>}
             </div>
             <p className="opt__hint">Les images locales du texte sont embarquées ; la table des matières vient des titres.</p>
+          </div>
+
+          <div className="m-panel opt" id="zone-audio">
+            <h2 className="opt__title">Audio (et son des vidéos)</h2>
+            <label className="opt__row">Débit MP3
+              <select className="m-field opt__short" value={options.audio.bitrate}
+                onChange={(e) => setOptions((o) => ({ ...o, audio: { bitrate: Number(e.target.value) } }))}>
+                {AUDIO_BITRATES.map((b) => <option key={b} value={b}>{b} kbit/s</option>)}
+              </select>
+            </label>
+            <p className="opt__hint">Passage à extraire : début et fin sur chaque ligne (m:ss), vides = tout le fichier.</p>
+            <p className="opt__hint">« Même format » découpe sans réencoder (sans perte) ; il faut un passage.</p>
           </div>
         </aside>
       </main>

@@ -13,6 +13,8 @@ const api: Api = {
   open: (file) => ipcRenderer.invoke('file:open', file),
   trash: (file) => ipcRenderer.invoke('file:trash', file),
   info: (file, thumb) => ipcRenderer.invoke('file:info', file, thumb),
+  preview: (file) => ipcRenderer.invoke('epub:preview', file),
+  previewData: () => ipcRenderer.invoke('epub:data'),
   onJobUpdate: (cb) => {
     const handler = (_e: unknown, u: JobUpdate) => cb(u);
     ipcRenderer.on('job:update', handler);

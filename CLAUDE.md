@@ -1,13 +1,14 @@
 # Convertisseur
 
-Application Windows (Electron) pour convertir des fichiers par lot : images, texte, PDF, EPUB.
+Application Windows (Electron) pour convertir des fichiers par lot : images, texte, PDF, EPUB, audio.
 Interface en français, charte Merle.
 
 ## État
 
 - 2026-11-24 : version 0.1.1, premier lot complet (toutes les conversions du ROADMAP).
+- 2026-11-27 : aperçu EPUB (fenêtre séparée) et audio (FFmpeg embarqué) ; roadmap entièrement cochée.
 - Installeur à la racine : `Convertisseur Setup.exe` (copié depuis `release\`).
-- Prochaine étape : essais à la main sur de vrais fichiers, puis retours de Benjamin.
+- Prochaine étape : essais à la main (vrais EPUB du commerce, MP3 longs, vidéos), puis retours de Benjamin.
 
 ## Décisions (2026-11-24, toutes les recommandations de QUESTIONS.md)
 
@@ -19,11 +20,23 @@ Interface en français, charte Merle.
 - Markdown → EPUB : titre, auteur, langue, couverture, images locales, table des matières.
 - Sortie : dossier au choix (défaut Documents\Convertisseur), jamais d'écrasement (« nom (2).ext »).
 
+## Décisions (2026-11-27, QUESTIONS.md : recommandations + réponses de Benjamin)
+
+- Thème : toujours sombre (plus de bascule).
+- Aperçu EPUB : EPUB créés et .epub ajoutés ; fenêtre séparée ; chapitre par chapitre, table des matières, couverture en premier.
+- .epub ajouté à la liste : aperçu seulement, pas de conversion.
+- Audio : FFmpeg embarqué (`ffmpeg-static`).
+- Entrées : MP3, WAV, FLAC, OGG, M4A/AAC, OPUS, WMA + son des vidéos MP4, MKV, MOV, AVI.
+- Sortie : MP3 seulement (débit 96 à 320 kbit/s, défaut 192), ou « même format » pour découper sans réencoder.
+- Découpe : un passage (début / fin en m:ss) par ligne ; durée affichée et lecteur pour relever les temps.
+- `scripts/_tmp_edit.py` (vide) : on le laisse.
+
 ## Structure
 
 - `src/main/` : processus principal (fenêtre, IPC, file de jobs `jobs.ts`).
 - `src/main/converters/` : un fichier par type de conversion.
 - `src/renderer/` : interface React (`App.tsx`, `style.css`, `merle-ui.css`).
+- `src/renderer/Preview.tsx` + `epub/reader.ts` : fenêtre d'aperçu EPUB (même page, adresse `#preview`).
 - `src/shared/` : formats et types communs (`formats.ts` = table des conversions).
 - `src/modules/mise-a-jour-auto/` : module copié (ne pas modifier ici).
 - `scripts/` : scripts du module scripts-electron (ne pas modifier ici).
@@ -39,7 +52,10 @@ Interface en français, charte Merle.
 
 - `marked` est un module ESM : toujours via `converters/markdown.ts` (import dynamique).
 - `sharp` est natif : `asarUnpack` dans `package.json`, ne pas le retirer.
-- La fenêtre cachée d'impression PDF se ferme après chaque conversion : l'app ne doit quitter que sur `window-all-closed` de la fenêtre principale (gérer si on ajoute une 2e fenêtre).
+- `ffmpeg-static` (ffmpeg.exe, ~80 Mo) : aussi dans `asarUnpack` ; `ffmpegPath()` remplace `app.asar` par `app.asar.unpacked`.
+- La fenêtre cachée d'impression PDF se ferme après chaque conversion : l'app ne doit quitter que sur `window-all-closed`. Les fenêtres d'aperçu EPUB se ferment avec la fenêtre principale (`main.ts`).
+- Aperçu EPUB : chapitre dans un cadre `srcdoc` sans scripts ; les clics sur les liens sont gérés par la fenêtre (attributs `data-chapter`).
+- Les EPUB créés par l'app tiennent en un seul fichier de texte : l'aperçu les montre en une page (couverture + texte), la table des matières y sert d'ancres.
 - Electron n'écrit pas toujours dans la console : le smoke écrit dans un fichier.
 - Dossier de publication des mises à jour : `release\` du projet, en dur dans `main.ts` (`publishFolder`).
 

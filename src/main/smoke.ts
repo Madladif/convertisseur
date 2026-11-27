@@ -1,9 +1,12 @@
 // Test de fumée avec Electron : PDF fabriqué puis relu, interface chargée et capturée.
 // Lancement : npm run smoke (la fenêtre reste cachée ; le résultat s'affiche dans la console).
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, ipcMain } from 'electron';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ffmpegPath, probe } from './converters/audio';
+import { mdToEpub } from './converters/mdToEpub';
 import { pdfToText } from './converters/pdfToText';
 import { textToPdf } from './converters/textToPdf';
 
@@ -43,6 +46,43 @@ async function main(): Promise<void> {
   fs.writeFileSync(shot, (await win.webContents.capturePage()).toPNG());
   log('--- interface ---\napi:', hasApi, '\ncapture:', shot);
   if (!hasApi || !text.includes('Glisse des fichiers')) throw new Error('interface incomplète : ' + text.slice(0, 200));
+
+  // Liste avec un audio et un EPUB : « Ajouter des fichiers » renvoie des fichiers fabriqués ici.
+  const wav = path.join(dir, 'son.wav');
+  spawnSync(ffmpegPath(), ['-hide_banner', '-nostdin', '-y', '-f', 'lavfi', '-i', 'sine=duration=4', wav]);
+  fs.writeFileSync(md, '# Mon livre\n\nIntroduction du livre.\n\n## Chapitre 1\n\nPremier chapitre.\n\n## Chapitre 2\n\nDeuxième chapitre.\n');
+  const cover = path.join(dir, 'couv.png');
+  fs.writeFileSync(cover, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+  const epub = path.join(dir, 'livre.epub');
+  fs.writeFileSync(epub, await mdToEpub(md, { title: '', author: 'Merle', language: 'fr', cover }, 'livre'));
+  ipcMain.handle('files:pick', () => [wav, epub]);
+  ipcMain.handle('file:info', async (_e, f: string) => ({ size: fs.statSync(f).size, duration: f.endsWith('.wav') ? (await probe(f)).duration : undefined }));
+  await win.webContents.executeJavaScript('document.querySelector(".queue__bar .m-btn").click()');
+  await new Promise((r) => setTimeout(r, 800));
+  await win.webContents.executeJavaScript('[...document.querySelectorAll(".job__audio button")].find((b) => b.textContent.includes("Écouter"))?.click()');
+  await new Promise((r) => setTimeout(r, 800));
+  const listText: string = await win.webContents.executeJavaScript('document.querySelector(".jobs").innerText');
+  fs.writeFileSync(path.join(__dirname, '..', 'interface-liste.png'), (await win.webContents.capturePage()).toPNG());
+  log('--- liste ---\n' + listText);
+  if (!listText.includes('Passage') || !listText.includes('0:04') || !listText.includes('Aperçu seulement')) throw new Error('liste audio / EPUB incomplète');
+
+  // Aperçu EPUB : la fenêtre lit l'EPUB, montre la couverture puis le texte.
+  ipcMain.handle('epub:data', () => ({ name: 'livre.epub', data: fs.readFileSync(epub) }));
+  const pv = new BrowserWindow({ show: false, width: 900, height: 700, webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true } });
+  await pv.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { hash: 'preview' });
+  await new Promise((r) => setTimeout(r, 1200));
+  const tocText: string = await pv.webContents.executeJavaScript('document.body.innerText');
+  log('--- aperçu ---\n' + tocText);
+  if (!tocText.includes('Chapitre 2') || !tocText.includes('Couverture')) throw new Error('aperçu : table des matières incomplète');
+  await pv.webContents.executeJavaScript('[...document.querySelectorAll(".preview__entry")].find((b) => b.textContent === "Chapitre 2").click()');
+  await new Promise((r) => setTimeout(r, 800));
+  const pageText: string = await pv.webContents.executeJavaScript('document.querySelector(".preview__page").contentDocument.body.innerText');
+  const where: string = await pv.webContents.executeJavaScript('document.querySelector(".preview__where").innerText');
+  pv.show();
+  await new Promise((r) => setTimeout(r, 500));
+  fs.writeFileSync(path.join(__dirname, '..', 'apercu.png'), (await pv.webContents.capturePage()).toPNG());
+  log('page :', where);
+  if (!pageText.includes('Deuxième chapitre') || !where.startsWith('2 / 2')) throw new Error('aperçu : chapitre non affiché');
   log('SMOKE OK');
 }
 
