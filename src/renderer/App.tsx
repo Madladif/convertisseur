@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AUDIO_BITRATES, IMAGE_TARGETS, TARGET_LABEL, extOf, formatTime, kindOf, parseTime, targetsFor,
+  AUDIO_BITRATES, TARGET_LABEL, extOf, formatInstant, formatTime, isYoutubeUrl, kindOf, parseTime, targetsFor,
   type ImageFormat, type Kind, type Target,
 } from '../shared/formats';
 import { DEFAULT_OPTIONS, type ConvertOptions, type Cut, type JobUpdate } from '../shared/types';
@@ -29,11 +29,24 @@ interface Item {
   end: string;
   /** Découpe de l'éditeur quand elle garde plusieurs morceaux (sinon : début / fin ci-dessus). */
   edit?: AudioEdit;
+  /** YouTube vers image : instant de l'image (« m:ss,cc », vide = début de la vidéo). */
+  at: string;
 }
 
-const KIND_LABEL: Record<Kind, string> = { image: 'Image', txt: 'Texte', md: 'Markdown', pdf: 'PDF', epub: 'EPUB', audio: 'Audio', video: 'Vidéo' };
-const KIND_ICON: Record<Kind, string> = { image: '🖼', txt: '📄', md: '📄', pdf: '📄', epub: '📖', audio: '🎵', video: '🎬' };
+const KIND_LABEL: Record<Kind, string> = { image: 'Image', txt: 'Texte', md: 'Markdown', pdf: 'PDF', epub: 'EPUB', audio: 'Audio', video: 'Vidéo', youtube: 'YouTube' };
+const KIND_ICON: Record<Kind, string> = { image: '🖼', txt: '📄', md: '📄', pdf: '📄', epub: '📖', audio: '🎵', video: '🎬', youtube: '▶' };
 const isMedia = (k: Kind) => k === 'audio' || k === 'video';
+/** Formats proposés dans « Images vers » (PDF compris). */
+type ImageTarget = ImageFormat | 'pdf';
+const IMAGE_OUT = targetsFor('image') as ImageTarget[];
+/** YouTube vers une image (PNG / JPG à un instant). */
+const isFrameTarget = (it: Item) => it.kind === 'youtube' && (it.target === 'png' || it.target === 'jpg');
+/** Ligne avec un passage (début / fin) : audio, vidéo, YouTube vers MP3 ou MP4. */
+const hasPassage = (it: Item) => isMedia(it.kind) || (it.kind === 'youtube' && (it.target === 'mp3' || it.target === 'mp4'));
+/** Ligne dont le son s'édite dans l'éditeur de découpe (YouTube : MP3 seulement). */
+const canEdit = (it: Item) => isMedia(it.kind) || (it.kind === 'youtube' && it.target === 'mp3');
+/** Libellé d'un format de sortie (YouTube : « Image PNG » plutôt que « PNG »). */
+const targetLabel = (kind: Kind, t: Target) => (kind === 'youtube' && (t === 'png' || t === 'jpg') ? `Image ${TARGET_LABEL[t]}` : TARGET_LABEL[t]);
 /** Ligne sans conversion possible (EPUB ajouté : aperçu seulement). */
 const previewOnly = (k: Kind) => targetsFor(k).length === 0;
 const STATUS_LABEL: Record<Item['status'], string> = {
@@ -41,7 +54,7 @@ const STATUS_LABEL: Record<Item['status'], string> = {
 };
 
 const STORAGE = 'convertisseur.settings.v1';
-interface Saved { options: ConvertOptions; outputDir: string; imageTarget: ImageFormat }
+interface Saved { options: ConvertOptions; outputDir: string; imageTarget: ImageTarget }
 
 function loadSaved(): Partial<Saved> {
   try { return JSON.parse(localStorage.getItem(STORAGE) ?? '{}') as Partial<Saved>; } catch { return {}; }
@@ -58,10 +71,12 @@ function formatSize(n: number): string {
   return (v < 10 ? v.toFixed(1).replace('.', ',') : String(Math.round(v))) + ' ' + units[i];
 }
 const basename = (f: string) => f.split(/[\\/]/).pop() ?? f;
+/** Message d'une erreur venue du côté main, sans le préfixe technique d'Electron. */
+const errorText = (e: unknown) => (e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e));
 
 /** Passages d'une ligne audio, prêts à envoyer (NaN si saisie invalide : le côté main renvoie une erreur claire). */
 const cutsOf = (it: Item): Cut[] | undefined => {
-  if (!isMedia(it.kind)) return undefined;
+  if (!hasPassage(it)) return undefined;
   if (it.edit && it.duration !== undefined) return keptZones(it.edit, it.duration);
   const start = parseTime(it.start), end = parseTime(it.end);
   return start === undefined && end === undefined ? undefined : [{ start, end }];
@@ -106,7 +121,11 @@ export function App() {
   const [playing, setPlaying] = useState<string | null>(null);
   const player = useRef<HTMLAudioElement>(null);
   const [outputDir, setOutputDir] = useState(saved.outputDir ?? '');
-  const [imageTarget, setImageTarget] = useState<ImageFormat>(saved.imageTarget ?? 'png');
+  const [imageTarget, setImageTarget] = useState<ImageTarget>(IMAGE_OUT.includes(saved.imageTarget as ImageTarget) ? saved.imageTarget! : 'png');
+  const [link, setLink] = useState('');
+  /** Outil YouTube : version, ou message de la mise à jour. */
+  const [ytTool, setYtTool] = useState('');
+  const [ytBusy, setYtBusy] = useState(false);
   const [running, setRunning] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [version, setVersion] = useState('');
@@ -134,13 +153,33 @@ export function App() {
       ? { ...it, ...applyEdit(it, r.edit), status: 'idle', error: undefined } : it)));
   }), []);
 
+  // Instant choisi dans une fenêtre « Choisir l'image » (même règle que la découpe).
+  useEffect(() => window.api.onFrameResult((r) => {
+    setItems((list) => list.map((it) => (it.id === r.id && (it.status === 'idle' || it.status === 'error' || it.status === 'cancelled')
+      ? { ...it, at: formatInstant(r.at), status: 'idle', error: undefined } : it)));
+  }), []);
+
   // Mise à jour au démarrage.
   useEffect(() => {
     void checkUpdate(makeUpdateAdapter((d) => setDialog(d), setVersion));
   }, []);
 
-  // Poids et miniature du fichier d'entrée.
+  // Version de l'outil YouTube (affichée dans le panneau YouTube).
+  useEffect(() => {
+    window.api.youtubeToolVersion().then((v) => setYtTool(`Outil YouTube : ${v}`), (e) => setYtTool(errorText(e)));
+  }, []);
+
+  // Poids et miniature du fichier d'entrée ; YouTube : titre, durée et miniature de la vidéo.
   const loadInfo = useCallback(async (it: Item) => {
+    if (it.kind === 'youtube') {
+      try {
+        const yt = await window.api.youtubeInfo(it.file);
+        setItems((list) => list.map((x) => (x.file === it.file ? { ...x, name: yt.title, thumb: yt.thumb, duration: yt.duration } : x)));
+      } catch (e) {
+        setItems((list) => list.map((x) => (x.file === it.file && x.status === 'idle' ? { ...x, status: 'error', error: errorText(e) } : x)));
+      }
+      return;
+    }
     const info = await window.api.info(it.file, it.kind === 'image');
     setItems((list) => list.map((x) => (x.file === it.file ? { ...x, size: info.size, thumb: info.thumb, duration: info.duration } : x)));
   }, []);
@@ -153,17 +192,29 @@ export function App() {
       if (!kind) { skipped++; continue; }
       // EPUB ajouté : aucune conversion (aperçu seulement) ; « epub » sert juste de valeur de ligne.
       const target = kind === 'image' ? imageTarget : targetsFor(kind)[0] ?? 'epub';
-      fresh.push({ id: String(nextId++), file, name: basename(file), kind, target, status: 'idle', progress: 0, start: '', end: '' });
+      const name = kind === 'youtube' ? 'Vidéo YouTube (lecture des infos…)' : basename(file);
+      fresh.push({ id: String(nextId++), file, name, kind, target, status: 'idle', progress: 0, start: '', end: '', at: '' });
     }
-    setNotice(skipped ? `${skipped} fichier(s) ignoré(s) : format non pris en charge.` : '');
+    setNotice(skipped ? `${skipped} élément(s) ignoré(s) : format non pris en charge.` : '');
     const added = fresh.filter((f) => !items.some((l) => l.file === f.file && l.status === 'idle' && l.target === f.target));
     setItems((list) => [...list, ...added]);
     for (const it of added) void loadInfo(it);
   }, [imageTarget, items, loadInfo]);
 
+  // Colle un ou plusieurs liens YouTube (séparés par des espaces ou des retours à la ligne).
+  const addLinks = () => {
+    const links = link.split(/\s+/).filter(Boolean);
+    if (!links.length) return;
+    const bad = links.filter((l) => !isYoutubeUrl(l));
+    if (bad.length) { setNotice(`Lien YouTube non reconnu : ${bad[0]}`); return; }
+    addFiles(links);
+    setLink('');
+  };
+
   // Duplique une source (même fichier, autre format de sortie) pour obtenir une 2e conversion.
+  // YouTube vers image : même format, pour prendre une autre image de la vidéo.
   const duplicate = (it: Item) => {
-    const target = targetsFor(it.kind).find((t) => t !== it.target && !items.some((x) => x.file === it.file && x.target === t && x.status !== 'done')) ?? it.target;
+    const target = isFrameTarget(it) ? it.target : targetsFor(it.kind).find((t) => t !== it.target && !items.some((x) => x.file === it.file && x.target === t && x.status !== 'done')) ?? it.target;
     const copy: Item = { ...it, id: String(nextId++), target, status: 'idle', progress: 0, output: undefined, outputSize: undefined, error: undefined };
     setItems((list) => { const i = list.findIndex((x) => x.id === it.id); return [...list.slice(0, i + 1), copy, ...list.slice(i + 1)]; });
   };
@@ -184,7 +235,7 @@ export function App() {
     addFiles(Array.from(e.dataTransfer.files).map((f) => window.api.pathOf(f)).filter(Boolean));
   };
 
-  const changeAllImages = (t: ImageFormat) => {
+  const changeAllImages = (t: ImageTarget) => {
     setImageTarget(t);
     setItems((list) => list.map((it) => (it.kind === 'image' && it.status !== 'running' ? { ...it, target: t } : it)));
   };
@@ -194,7 +245,12 @@ export function App() {
     if (!todo.length || running) return;
     setRunning(true);
     setNotice('');
-    const jobs = todo.map((i) => ({ id: i.id, file: i.file, target: i.target, cuts: cutsOf(i) }));
+    const jobs = todo.map((i) => ({
+      id: i.id, file: i.file, target: i.target, cuts: cutsOf(i),
+      // YouTube : fichier nommé d'après le titre ; image à l'instant choisi.
+      name: i.kind === 'youtube' ? i.name : undefined,
+      at: isFrameTarget(i) ? parseTime(i.at) ?? 0 : undefined,
+    }));
     setItems((list) => list.map((i) => (todo.includes(i) ? { ...i, status: 'queued', progress: 0, error: undefined } : i)));
     try { await window.api.run({ jobs, outputDir, options }); } catch (e) { setNotice(e instanceof Error ? e.message : String(e)); }
     setRunning(false);
@@ -203,10 +259,22 @@ export function App() {
   const hasKind = (k: Kind) => items.some((i) => i.kind === k);
   const setItem = (id: string, patch: Partial<Item>) => setItems((l) => l.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   const preview = (file: string) => window.api.preview(file).catch((e) => setNotice(e instanceof Error ? e.message : String(e)));
-  const openEditor = (it: Item) => window.api.openEditor({ id: it.id, file: it.file, edit: editOf(it) }).catch((e) => setNotice(e instanceof Error ? e.message : String(e)));
+  const openEditor = (it: Item) => window.api.openEditor({ id: it.id, file: it.file, name: it.kind === 'youtube' ? it.name : undefined, edit: editOf(it) })
+    .catch((e) => setNotice(errorText(e)));
+  const openFrame = (it: Item) => window.api.openFrame({ id: it.id, url: it.file, name: it.name, at: parseTime(it.at) || 0 })
+    .catch((e) => setNotice(errorText(e)));
+  const updateYoutube = async () => {
+    setYtBusy(true);
+    setYtTool('Mise à jour de l\'outil YouTube…');
+    try { setYtTool(await window.api.youtubeUpdate()); } catch (e) { setYtTool(errorText(e)); }
+    setYtBusy(false);
+  };
   /** Relève le temps du lecteur dans le début ou la fin du passage. */
   const markTime = (it: Item, field: 'start' | 'end') => { if (player.current) setItem(it.id, { [field]: formatTime(player.current.currentTime, true) }); };
   const hasPdfOut = items.some((i) => i.target === 'pdf');
+  /** Images de la liste qui restent des images (le redimensionnement ne concerne pas les images vers PDF). */
+  const resizable = items.some((i) => i.kind === 'image' && i.target !== 'pdf');
+  const imagesToPdfOnly = hasKind('image') && !resizable;
   const r = options.resize;
   const setResize = (patch: Partial<ConvertOptions['resize']>) => setOptions((o) => ({ ...o, resize: { ...o.resize, ...patch } }));
   const setEpub = (patch: Partial<ConvertOptions['epub']>) => setOptions((o) => ({ ...o, epub: { ...o.epub, ...patch } }));
@@ -225,20 +293,26 @@ export function App() {
           <div className="m-panel__head queue__bar">
             <button className="m-btn" onClick={pick} disabled={running}>＋ Ajouter des fichiers</button>
             <label className="queue__all">Images vers
-              <select className="m-field queue__select" value={imageTarget} onChange={(e) => changeAllImages(e.target.value as ImageFormat)} disabled={running}>
-                {IMAGE_TARGETS.map((t) => <option key={t} value={t}>{TARGET_LABEL[t]}</option>)}
+              <select className="m-field queue__select" value={imageTarget} onChange={(e) => changeAllImages(e.target.value as ImageTarget)} disabled={running}>
+                {IMAGE_OUT.map((t) => <option key={t} value={t}>{TARGET_LABEL[t]}</option>)}
               </select>
             </label>
             <span className="app__spacer" />
             <button className="m-btn m-btn--ghost" onClick={() => setItems((l) => l.filter((i) => i.status !== 'done'))} disabled={running || !doneCount}>Retirer les terminés</button>
             <button className="m-btn m-btn--ghost" onClick={() => setItems([])} disabled={running || !items.length}>Tout vider</button>
           </div>
+          <form className="queue__link" id="zone-lien-youtube" onSubmit={(e) => { e.preventDefault(); addLinks(); }}>
+            <input className="m-field" value={link} placeholder="Coller un lien YouTube (vidéo MP4, MP3 ou image)" disabled={running}
+              aria-label="Lien YouTube" onChange={(e) => setLink(e.target.value)} />
+            <button className="m-btn" type="submit" disabled={running || !link.trim()}>＋ Ajouter la vidéo</button>
+          </form>
 
           {items.length === 0 ? (
             <div className={`drop ${dragging ? 'drop--over' : ''}`} id="zone-drop">
               <div className="drop__icon">📂</div>
               <p className="drop__text">Glisse des fichiers ici</p>
               <p className="drop__hint">Images (PNG, JPG, WebP, AVIF, GIF, TIFF, BMP, ICO, SVG), texte et Markdown, PDF, EPUB (aperçu), audio (MP3, WAV, FLAC, OGG, M4A, AAC, OPUS, WMA) et vidéo (MP4, MKV, MOV, AVI)</p>
+              <p className="drop__hint">ou colle un lien YouTube au-dessus</p>
             </div>
           ) : (
             <ul className="jobs">
@@ -261,7 +335,7 @@ export function App() {
                     <select className="m-field job__target" value={it.target} disabled={running || it.status === 'done'}
                       onChange={(e) => setItem(it.id, { target: e.target.value as Target })}>
                       {targetsFor(it.kind).map((t) => (
-                        <option key={t} value={t}>→ {TARGET_LABEL[t]}{t === 'same' ? ` (.${extOf(it.file)})` : ''}</option>
+                        <option key={t} value={t}>→ {targetLabel(it.kind, t)}{t === 'same' ? ` (.${extOf(it.file)})` : ''}</option>
                       ))}
                     </select>
                   )}
@@ -285,7 +359,18 @@ export function App() {
                     <button className="m-icon-btn" title="Retirer de la liste" disabled={running && (it.status === 'running' || it.status === 'queued')}
                       onClick={() => setItems((l) => l.filter((x) => x.id !== it.id))}>✖</button>
                   </div>
-                  {isMedia(it.kind) && (
+                  {isFrameTarget(it) && (
+                    <div className="job__audio">
+                      <span className="job__kind">Image</span>
+                      <label className="job__time">à
+                        <input className={`m-field ${badTime(it.at) ? 'job__time--bad' : ''}`} value={it.at} placeholder="0:00"
+                          disabled={running || it.status === 'done'} onChange={(e) => setItem(it.id, { at: e.target.value })} />
+                      </label>
+                      <button className="m-btn m-btn--ghost job__link" title="Vidéo téléchargée puis lue : choisir l'image à l'image près"
+                        disabled={running || it.status === 'done'} onClick={() => void openFrame(it)}>🖼 Choisir l'image</button>
+                    </div>
+                  )}
+                  {hasPassage(it) && (
                     <div className="job__audio">
                       <span className="job__kind">Passage</span>
                       {it.edit && it.duration !== undefined ? (
@@ -307,12 +392,16 @@ export function App() {
                           </label>
                         </>
                       )}
-                      <button className="m-btn m-btn--ghost job__link" title="Onde du son : choisir à la souris les zones à garder ou à supprimer"
-                        disabled={running || it.status === 'done' || it.duration === undefined} onClick={() => void openEditor(it)}>✂ Éditer</button>
-                      <button className="m-btn m-btn--ghost job__link" onClick={() => setPlaying(playing === it.id ? null : it.id)}>
-                        {playing === it.id ? '■ Fermer le lecteur' : '▶ Écouter'}
-                      </button>
-                      {playing === it.id && (
+                      {canEdit(it) && (
+                        <button className="m-btn m-btn--ghost job__link" title="Onde du son : choisir à la souris les zones à garder ou à supprimer"
+                          disabled={running || it.status === 'done' || it.duration === undefined} onClick={() => void openEditor(it)}>✂ Éditer</button>
+                      )}
+                      {isMedia(it.kind) && (
+                        <button className="m-btn m-btn--ghost job__link" onClick={() => setPlaying(playing === it.id ? null : it.id)}>
+                          {playing === it.id ? '■ Fermer le lecteur' : '▶ Écouter'}
+                        </button>
+                      )}
+                      {playing === it.id && isMedia(it.kind) && (
                         <div className="job__player">
                           <audio ref={player} controls autoPlay src={fileUrl(it.file)} />
                           <button className="m-btn m-btn--ghost job__link" disabled={it.status === 'done' || !!it.edit} onClick={() => markTime(it, 'start')}>Début ici</button>
@@ -328,7 +417,7 @@ export function App() {
         </section>
 
         <aside className="options" id="zone-options">
-          <div className="m-panel opt">
+          {!imagesToPdfOnly && <div className="m-panel opt">
             <h2 className="opt__title">Redimensionner les images</h2>
             <div className="m-seg" role="group" aria-label="Mode de redimensionnement">
               {([['none', 'Aucun'], ['px', 'Pixels'], ['percent', 'Pourcentage']] as const).map(([m, label]) => (
@@ -348,16 +437,17 @@ export function App() {
               <label className="opt__check"><input type="checkbox" checked={r.lock} onChange={(e) => setResize({ lock: e.target.checked })} /> Verrouiller le ratio</label>
             )}
             {r.mode === 'px' && r.lock && <p className="opt__hint">Avec les deux valeurs, l'image tient dans le cadre sans être déformée.</p>}
-            {!hasKind('image') && <p className="opt__hint">Concerne les images de la liste.</p>}
-          </div>
+            <p className="opt__hint">{hasKind('image') ? 'Ne concerne pas les images converties en PDF.' : 'Concerne les images de la liste (sauf vers PDF).'}</p>
+          </div>}
 
           <div className="m-panel opt">
-            <h2 className="opt__title">PDF (depuis texte ou Markdown)</h2>
+            <h2 className="opt__title">PDF (texte, Markdown, images)</h2>
             <label className="opt__row">Marges (mm)
               <input className="m-field opt__short" type="number" min={0} max={60} value={options.pdf.marginMm}
                 onChange={(e) => setOptions((o) => ({ ...o, pdf: { marginMm: Math.min(60, num(e.target.value)) } }))} />
             </label>
-            <p className="opt__hint">Format A4.{hasPdfOut ? '' : ' Concerne les .txt et .md vers PDF.'}</p>
+            <p className="opt__hint">Format A4.{hasPdfOut ? '' : ' Concerne les .txt, .md et images vers PDF.'}</p>
+            <p className="opt__hint">Image : une page par image, en paysage si elle est plus large que haute, centrée et ajustée aux marges, sans perte de qualité.</p>
           </div>
 
           <div className="m-panel opt">
@@ -389,6 +479,18 @@ export function App() {
             <p className="opt__hint">Passage à extraire : début et fin sur chaque ligne (m:ss), vides = tout le fichier.</p>
             <p className="opt__hint">« ✂ Éditer » : onde du son, zones à garder ou à supprimer à la souris ; les morceaux gardés sont mis bout à bout.</p>
             <p className="opt__hint">« Même format » découpe sans réencoder (sans perte, coupes à quelques centièmes près) ; il faut un passage.</p>
+          </div>
+
+          <div className="m-panel opt" id="zone-youtube">
+            <h2 className="opt__title">YouTube</h2>
+            <p className="opt__hint">Coller un lien au-dessus de la liste : vidéo MP4 (1080p au plus), MP3, ou image PNG / JPG à un instant.</p>
+            <p className="opt__hint">MP3 : « ✂ Éditer » comme pour l'audio. MP4 : début et fin. Image : « Choisir l'image » ; « ⧉ » pour en prendre une autre.</p>
+            <p className="opt__hint">Seulement les vidéos dont Merle a les droits, ou libres de droits (conditions de YouTube).</p>
+            <button className="m-btn" onClick={() => void updateYoutube()} disabled={ytBusy}>
+              {ytBusy && <span className="m-spinner" role="status" aria-label="Mise à jour en cours" />} Mettre à jour l'outil YouTube
+            </button>
+            <p className="opt__hint" id="youtube-outil">{ytTool || '…'}</p>
+            <p className="opt__hint">À faire quand YouTube refuse les téléchargements.</p>
           </div>
         </aside>
       </main>

@@ -1,10 +1,15 @@
 // File de jobs : traite les conversions une par une, sans jamais écraser un fichier existant.
 import fs from 'node:fs';
 import path from 'node:path';
-import { AUDIO_BITRATES, IMAGE_TARGETS, baseName, kindOf, outputExt, targetsFor, type ImageFormat } from '../shared/formats';
+import {
+  AUDIO_BITRATES, IMAGE_TARGETS, baseName, formatTime, kindOf, outputExt, safeFileName, targetsFor, type ImageFormat,
+} from '../shared/formats';
 import { DEFAULT_OPTIONS, type ConvertOptions, type JobRequest, type JobUpdate } from '../shared/types';
 import { convertAudio } from './converters/audio';
+import { imageToPdf } from './converters/imageToPdf';
 import { convertImage } from './converters/images';
+import { cutVideo, grabFrame } from './converters/video';
+import { youtubeLocal } from './converters/youtube';
 import { mdToEpub } from './converters/mdToEpub';
 import { pdfToText } from './converters/pdfToText';
 import { textToPdf } from './converters/textToPdf';
@@ -28,16 +33,48 @@ export function writeUnique(dir: string, base: string, ext: string, data: Buffer
   throw new Error('Impossible de trouver un nom de fichier libre.');
 }
 
-/** Audio et vidéo : FFmpeg écrit directement dans un fichier réservé (supprimé en cas d'échec). */
-async function convertToFile(job: JobRequest, outputDir: string, options: ConvertOptions, onProgress: (pct: number) => void): Promise<string> {
-  const output = writeUnique(outputDir, baseName(job.file), outputExt(job.file, job.target));
+/** FFmpeg écrit directement dans un fichier réservé ; il est supprimé en cas d'échec. */
+async function toFile(outputDir: string, base: string, ext: string, write: (output: string) => Promise<void>): Promise<string> {
+  const output = writeUnique(outputDir, base, ext);
   try {
-    const bitrate = AUDIO_BITRATES.includes(options.audio?.bitrate) ? options.audio.bitrate : DEFAULT_OPTIONS.audio.bitrate;
-    await convertAudio(job.file, job.target, output, bitrate, Array.isArray(job.cuts) ? job.cuts : undefined, onProgress);
+    await write(output);
     return output;
   } catch (e) {
     fs.rmSync(output, { force: true });
     throw e;
+  }
+}
+
+const bitrateOf = (options: ConvertOptions) =>
+  AUDIO_BITRATES.includes(options.audio?.bitrate) ? options.audio.bitrate : DEFAULT_OPTIONS.audio.bitrate;
+const cutsOf = (job: JobRequest) => (Array.isArray(job.cuts) ? job.cuts : undefined);
+/** Nom du fichier de sortie : titre donné (YouTube) ou nom du fichier d'entrée. */
+const baseOf = (job: JobRequest) => (typeof job.name === 'string' && job.name.trim() ? safeFileName(job.name) : baseName(job.file));
+
+/**
+ * YouTube : la vidéo est téléchargée (0 à 80 %), puis convertie depuis le dossier temporaire.
+ * MP4 (un passage au plus), MP3 (passages de l'éditeur), image PNG / JPG à un instant.
+ */
+async function convertYoutube(job: JobRequest, outputDir: string, options: ConvertOptions, onProgress: (pct: number) => void): Promise<string> {
+  const local = await youtubeLocal(job.file, (p) => onProgress(Math.round(p * 0.8)));
+  const after = (p: number) => onProgress(80 + Math.round(p * 0.2));
+  const base = baseOf(job);
+  switch (job.target) {
+    case 'mp3':
+      return toFile(outputDir, base, 'mp3', (out) => convertAudio(local, 'mp3', out, bitrateOf(options), cutsOf(job), after));
+    case 'mp4': {
+      const cuts = (cutsOf(job) ?? []).filter((c) => c.start !== undefined || c.end !== undefined);
+      if (cuts.length > 1) throw new Error('Vidéo MP4 : un seul passage (début / fin).');
+      return toFile(outputDir, base, 'mp4', (out) => cutVideo(local, out, cuts[0], after));
+    }
+    case 'png':
+    case 'jpg': {
+      const at = typeof job.at === 'number' ? job.at : 0;
+      const target = job.target;
+      // L'instant dans le nom : plusieurs images d'une même vidéo restent faciles à distinguer.
+      return toFile(outputDir, `${base} - ${formatTime(at).replace(/:/g, '.')}`, target, (out) => grabFrame(local, out, at, target));
+    }
+    default: throw new Error('Conversion non disponible pour cette vidéo.');
   }
 }
 
@@ -46,7 +83,7 @@ function check(job: JobRequest) {
   const kind = kindOf(job.file);
   if (!kind) throw new Error('Type de fichier non pris en charge.');
   if (!targetsFor(kind).includes(job.target)) throw new Error('Conversion non disponible pour ce fichier.');
-  if (!fs.existsSync(job.file)) throw new Error('Fichier introuvable.');
+  if (kind !== 'youtube' && !fs.existsSync(job.file)) throw new Error('Fichier introuvable.');
   return kind;
 }
 
@@ -55,6 +92,7 @@ async function convert(job: JobRequest, options: ConvertOptions, onProgress: (pc
   const kind = check(job);
   switch (kind) {
     case 'image':
+      if (job.target === 'pdf') return imageToPdf(job.file, options.pdf.marginMm);
       if (!IMAGE_TARGETS.includes(job.target as ImageFormat)) throw new Error('Format de sortie inconnu.');
       return convertImage(job.file, job.target as ImageFormat, options.resize);
     case 'txt': return textToPdf(job.file, false, options.pdf.marginMm);
@@ -70,9 +108,13 @@ async function convert(job: JobRequest, options: ConvertOptions, onProgress: (pc
 /** Convertit un job et renvoie le chemin du fichier créé. */
 export async function runJob(job: JobRequest, outputDir: string, options: ConvertOptions, onProgress: (pct: number) => void): Promise<string> {
   const kind = check(job);
-  if (kind === 'audio' || kind === 'video') return convertToFile(job, outputDir, options, onProgress);
+  if (kind === 'youtube') return convertYoutube(job, outputDir, options, onProgress);
+  if (kind === 'audio' || kind === 'video') {
+    return toFile(outputDir, baseOf(job), outputExt(job.file, job.target),
+      (out) => convertAudio(job.file, job.target, out, bitrateOf(options), cutsOf(job), onProgress));
+  }
   const data = await convert(job, options, onProgress);
-  return writeUnique(outputDir, baseName(job.file), outputExt(job.file, job.target), data);
+  return writeUnique(outputDir, baseOf(job), outputExt(job.file, job.target), data);
 }
 
 export class JobRunner {

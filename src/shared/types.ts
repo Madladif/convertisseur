@@ -60,14 +60,55 @@ export interface JobRequest {
   target: Target;
   /** Audio et vidéo : passages gardés, mis bout à bout (propres à chaque ligne ; absent = tout le fichier). */
   cuts?: Cut[];
+  /** Nom du fichier de sortie, sans extension (YouTube : titre de la vidéo ; absent = nom du fichier d'entrée). */
+  name?: string;
+  /** YouTube vers image : instant de l'image, en secondes (absent = début de la vidéo). */
+  at?: number;
 }
 
 /** Ouverture de l'éditeur de découpe pour une ligne de la liste. */
 export interface EditorOpen {
   /** Ligne de la liste (le résultat lui revient). */
   id: string;
+  /** Chemin du fichier, ou lien YouTube (la vidéo est d'abord téléchargée). */
   file: string;
+  /** Titre affiché (YouTube) ; absent = nom du fichier. */
+  name?: string;
   edit: AudioEdit;
+}
+
+/** Ouverture de la fenêtre « Choisir l'image » d'une ligne YouTube. */
+export interface FrameOpen {
+  id: string;
+  url: string;
+  name: string;
+  /** Instant de départ, en secondes. */
+  at: number;
+}
+
+/** Ce que reçoit la fenêtre « Choisir l'image ». */
+export interface FrameData {
+  name: string;
+  /** Vidéo téléchargée (dossier temporaire). */
+  file: string;
+  duration: number;
+  /** Images par seconde (pas « image par image »). */
+  fps: number;
+  at: number;
+}
+
+/** Instant choisi, renvoyé à la fenêtre principale. */
+export interface FrameResult {
+  id: string;
+  at: number;
+}
+
+/** Infos d'une vidéo YouTube pour sa ligne. */
+export interface YoutubeInfoDto {
+  title: string;
+  duration?: number;
+  /** Miniature (data URL). */
+  thumb?: string;
 }
 
 /** Ce que reçoit la fenêtre de l'éditeur. */
@@ -159,6 +200,22 @@ export interface Api {
   /** Fenêtre principale : découpe validée dans un éditeur. */
   onEditorResult(cb: (r: EditorResult) => void): () => void;
   onJobUpdate(cb: (u: JobUpdate) => void): () => void;
+  /** Titre, durée et miniature d'une vidéo YouTube. */
+  youtubeInfo(url: string): Promise<YoutubeInfoDto>;
+  /** Version de l'outil YouTube (yt-dlp). */
+  youtubeToolVersion(): Promise<string>;
+  /** Met à jour l'outil YouTube ; renvoie un message. */
+  youtubeUpdate(): Promise<string>;
+  /** Ouvre la fenêtre « Choisir l'image » d'une ligne YouTube. */
+  openFrame(req: FrameOpen): Promise<void>;
+  /** Fenêtre « Choisir l'image » : vidéo téléchargée et instant de départ. */
+  frameData(): Promise<FrameData>;
+  /** Fenêtre « Choisir l'image » : valide l'instant (la fenêtre se ferme). */
+  frameApply(at: number): Promise<void>;
+  /** Fenêtre principale : instant choisi dans une fenêtre « Choisir l'image ». */
+  onFrameResult(cb: (r: FrameResult) => void): () => void;
+  /** Fenêtres secondaires : progression du téléchargement de la vidéo YouTube (0 à 100). */
+  onDownloadProgress(cb: (pct: number) => void): () => void;
   updateInfo(): Promise<UpdateInfoDto>;
   updateInstall(): Promise<void>;
 }

@@ -1,8 +1,8 @@
 {
   "name": "convertisseur",
   "productName": "Convertisseur",
-  "version": "0.1.8",
-  "description": "Convertisseur de fichiers : images, texte, PDF, EPUB",
+  "version": "0.1.9",
+  "description": "Convertisseur de fichiers : images, texte, PDF, EPUB, audio, YouTube",
   "main": "dist/main/main.js",
   "private": true,
   "author": "Merle Éditions",
@@ -15,7 +15,8 @@
     "icon": "node scripts/make-icon.mjs",
     "start": "npm run build && node scripts/launch.mjs",
     "test": "npm run build:main && node --test \"dist/main/**/*.test.js\"",
-    "dist": "node scripts/bump-version.mjs && npm run build && electron-builder --win nsis && node scripts/place-exe.mjs"
+    "ytdlp": "node tools/get-yt-dlp.mjs",
+    "dist": "node tools/get-yt-dlp.mjs && node scripts/bump-version.mjs && npm run build && electron-builder --win nsis && node scripts/place-exe.mjs"
   },
   "build": {
     "appId": "fr.merle.convertisseur",
@@ -32,6 +33,12 @@
       "**/node_modules/sharp/**",
       "**/node_modules/@img/**",
       "**/node_modules/ffmpeg-static/**"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/yt-dlp.exe",
+        "to": "yt-dlp.exe"
+      }
     ],
     "win": {
       "icon": "build/icon.ico",

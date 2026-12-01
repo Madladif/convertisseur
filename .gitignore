@@ -3,6 +3,7 @@ ROADMAP.md
 node_modules/
 dist/
 release/
+vendor/
 *.exe
 .env
 *.code-workspace

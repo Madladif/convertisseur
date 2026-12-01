@@ -18,7 +18,7 @@ export function ffmpegPath(): string {
 interface RunResult { code: number; stderr: string }
 
 /** Lance FFmpeg ; onStdout reçoit la sortie standard (progression). */
-function runFfmpeg(args: string[], onStdout?: (chunk: string) => void): Promise<RunResult> {
+export function runFfmpeg(args: string[], onStdout?: (chunk: string) => void): Promise<RunResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(ffmpegPath(), args, { windowsHide: true });
     let stderr = '';
@@ -53,7 +53,7 @@ export function checkCut(cut: Cut | undefined, duration: number | undefined): { 
 }
 
 /** Dernières lignes utiles de FFmpeg, pour un message d'erreur. */
-function ffmpegError(stderr: string): string {
+export function ffmpegError(stderr: string): string {
   const lines = stderr.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   return 'FFmpeg : ' + (lines.slice(-2).join(' ').slice(0, 300) || 'échec de la conversion.');
 }
@@ -74,7 +74,7 @@ export function checkCuts(cuts: Cut[], duration: number | undefined): Part[] {
 }
 
 /** Progression lue dans « out_time_us=… », rapportée à une durée de sortie. */
-function progressReader(length: number | undefined, onProgress: (pct: number) => void) {
+export function progressReader(length: number | undefined, onProgress: (pct: number) => void) {
   return (chunk: string) => {
     const m = /out_time_us=(\d+)/.exec(chunk.split('\n').reverse().join('\n'));
     if (m && length) onProgress(Math.min(99, Math.round((Number(m[1]) / 1e6 / length) * 100)));

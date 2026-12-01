@@ -18,3 +18,9 @@
 - **Redimensionnement** (`resize`) : changement de taille d'une image (px ou %).
 - **Ratio verrouillé** (`lock`) : l'image garde ses proportions.
 - **Couverture** (`cover`) : image de première page d'un EPUB.
+- **Ligne YouTube** (famille `youtube`) : ligne dont la source est un lien YouTube collé.
+- **Outil YouTube** (`yt-dlp`) : programme embarqué qui lit et télécharge les vidéos YouTube.
+- **Copie de travail** (`toolDir`) : copie de l'outil YouTube dans les données de l'app, celle qui se met à jour.
+- **Vidéo téléchargée** (`youtubeLocal`) : MP4 gardé dans le dossier temporaire pendant la session.
+- **Instant** (`at`) : moment de la vidéo dont on prend l'image (m:ss,cc).
+- **Choisir l'image** (fenêtre `frame`) : fenêtre de lecture pour fixer l'instant à l'image près.

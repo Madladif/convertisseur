@@ -27,6 +27,8 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message.replace(/^Erro
 export function Editor() {
   const [data, setData] = useState<EditorData | null>(null);
   const [error, setError] = useState('');
+  /** YouTube : téléchargement en cours (0 à 100), null sinon. */
+  const [download, setDownload] = useState<number | null>(null);
   const [mode, setMode] = useState<EditMode>('keep');
   const [zones, setZones] = useState<Zone[]>([]);
   /** Zone en cours de tracé (pas encore ajoutée). */
@@ -52,6 +54,9 @@ export function Editor() {
     if (data) for (const p of data.peaks) if (p > m) m = p;
     return m;
   }, [data]);
+
+  // YouTube : progression du téléchargement de la vidéo avant l'analyse du son.
+  useEffect(() => window.api.onDownloadProgress(setDownload), []);
 
   // Chargement : fichier, onde (calculée par FFmpeg côté main) et découpe de départ.
   useEffect(() => {
@@ -296,7 +301,14 @@ export function Editor() {
   });
 
   if (error) return <div className="preview preview--msg"><p className="preview__error">✖ {error}</p></div>;
-  if (!data) return <div className="preview preview--msg"><span className="m-spinner" role="status" aria-label="Chargement" /> Analyse du son…</div>;
+  if (!data) {
+    return (
+      <div className="preview preview--msg">
+        <span className="m-spinner" role="status" aria-label="Chargement" />
+        {download === null || download >= 100 ? 'Analyse du son…' : `Téléchargement de la vidéo : ${download} %`}
+      </div>
+    );
+  }
 
   const total = totalLength(kept);
   const whole = kept.length === 1 && kept[0].start === 0 && kept[0].end === duration;

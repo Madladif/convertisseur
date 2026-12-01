@@ -28,6 +28,15 @@
 - ICO : 256 px au maximum, une seule taille.
 - Redimensionnement : aucun, pixels (largeur et/ou hauteur), pourcentage ; ratio verrouillable.
 
+## Image vers PDF
+
+- Toutes les images d'entrée (PNG, JPG, WebP, AVIF, GIF, TIFF, BMP, ICO, SVG) vers PDF ; aussi dans « Images vers ».
+- Un PDF par image, une page A4.
+- Orientation automatique : paysage si l'image est plus large que haute.
+- Image centrée et ajustée aux marges (réglage commun avec Texte vers PDF).
+- Sans perte : JPG copié tel quel, autres formats compressés sans perte ; transparence gardée ; photo redressée (EXIF).
+- Redimensionnement ignoré (panneau masqué si toutes les images vont en PDF).
+
 ## Texte vers PDF
 
 - .txt et .md vers PDF A4, marges réglables (0 à 60 mm).
@@ -76,6 +85,22 @@
 - Résultat : un seul fichier, morceaux mis bout à bout.
 - MP3 : coupes exactes ; « Même format » : sans réencodage, coupes à la trame près.
 - Format illisible par le lecteur intégré (ex. WMA, MKV, AVI) : onde et découpe utilisables, sans écoute.
+
+## YouTube
+
+- Champ « Coller un lien YouTube » sous la barre de la liste (plusieurs liens séparés par des espaces).
+- Ligne YouTube : titre, durée et miniature lus sans télécharger.
+- Sorties : vidéo MP4 (1080p au plus), MP3 (débit du panneau Audio), image PNG ou JPG à un instant.
+- La vidéo est téléchargée une fois par session (dossier temporaire, vidé à la fermeture).
+- Fichier de sortie nommé d'après le titre ; image : titre + instant (« Titre - 1.23.png »).
+- MP3 : passage début / fin, ou « ✂ Éditer » (même éditeur que l'audio, après téléchargement).
+- MP4 : un passage début / fin ; coupé à l'image près (réencodage H.264), sans passage : copie telle quelle.
+- Image : instant saisi (m:ss) ou « 🖼 Choisir l'image » ; « ⧉ » pour une autre image de la même vidéo.
+- Fenêtre « Choisir l'image » : lecteur, curseur, image par image (← →), seconde par seconde (Maj + ← →), Espace = lecture / pause, « Prendre cette image ».
+- Progression du téléchargement dans la ligne, l'éditeur et la fenêtre « Choisir l'image ».
+- Outil yt-dlp embarqué ; bouton « Mettre à jour l'outil YouTube » (copie de travail dans les données de l'app).
+- Erreurs claires : lien non reconnu, vidéo privée ou indisponible, vidéo réservée (connexion / âge), direct.
+- Réservé aux vidéos dont Merle a les droits, ou libres de droits.
 
 ## Application
 

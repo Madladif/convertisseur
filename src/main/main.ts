@@ -1,12 +1,19 @@
 // Processus principal : fenêtre, boîtes de dialogue, file de conversions, mise à jour.
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, shell } from 'electron';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { INPUT_EXT, kindOf } from '../shared/formats';
+import { INPUT_EXT, isYoutubeUrl, kindOf } from '../shared/formats';
 import sharp from 'sharp';
 import type { AudioEdit } from '../shared/audioEdit';
-import type { EditorData, EditorOpen, EditorResult, EpubData, FileInfo, RunRequest } from '../shared/types';
+import type {
+  EditorData, EditorOpen, EditorResult, EpubData, FileInfo, FrameData, FrameOpen, FrameResult, RunRequest, YoutubeInfoDto,
+} from '../shared/types';
 import { audioPeaks, probe } from './converters/audio';
+import { videoInfo } from './converters/video';
+import {
+  clearYoutubeCache, configureYoutube, updateYoutubeTool, youtubeInfo, youtubeLocal, youtubeToolVersion,
+} from './converters/youtube';
 import { installUpdate } from '../modules/mise-a-jour-auto/installer';
 import { findUpdate, getUpdateInfo } from '../modules/mise-a-jour-auto/updater';
 import { JobRunner } from './jobs';
@@ -33,14 +40,21 @@ function createWindow(): void {
   // Les fenêtres d'aperçu et d'éditeur se ferment avec la fenêtre principale (l'app quitte sur window-all-closed).
   win.on('closed', () => {
     win = null;
-    for (const w of [...previews.keys(), ...editors.keys()]) if (!w.isDestroyed()) w.close();
+    for (const w of [...previews.keys(), ...editors.keys(), ...frames.keys()]) if (!w.isDestroyed()) w.close();
   });
 }
+
+/** yt-dlp livré : à côté de l'app installée (extraResources), dans vendor\ du projet en développement. */
+const bundledYtDlp = () => (app.isPackaged
+  ? path.join(process.resourcesPath, 'yt-dlp.exe')
+  : path.join(app.getAppPath(), 'vendor', 'yt-dlp.exe'));
 
 /** Fenêtres d'aperçu EPUB ouvertes, avec le fichier de chacune. */
 const previews = new Map<BrowserWindow, string>();
 /** Fenêtres de l'éditeur de découpe, avec la ligne de chacune. */
 const editors = new Map<BrowserWindow, EditorOpen>();
+/** Fenêtres « Choisir l'image » (YouTube), avec la ligne de chacune. */
+const frames = new Map<BrowserWindow, FrameOpen>();
 
 /** Fenêtre secondaire : même page que la principale, adresse « #hash ». */
 function childWindow(hash: string, title: string, width: number, height: number): BrowserWindow {
@@ -67,9 +81,34 @@ function openPreview(file: string): void {
 /** Ouvre l'éditeur de découpe d'une ligne (ou ramène celui qui est déjà ouvert pour elle). */
 function openEditor(req: EditorOpen): void {
   for (const [w, r] of editors) if (r.id === req.id && !w.isDestroyed()) { w.focus(); return; }
-  const w = childWindow('editor', `Découpe : ${path.basename(req.file)}`, 1100, 560);
+  const w = childWindow('editor', `Découpe : ${req.name ?? path.basename(req.file)}`, 1100, 560);
   editors.set(w, req);
   w.on('closed', () => editors.delete(w));
+}
+
+/** Ouvre la fenêtre « Choisir l'image » d'une ligne YouTube (ou ramène celle qui est déjà ouverte). */
+function openFrame(req: FrameOpen): void {
+  for (const [w, r] of frames) if (r.id === req.id && !w.isDestroyed()) { w.focus(); return; }
+  const w = childWindow('frame', `Image : ${req.name}`, 1000, 720);
+  frames.set(w, req);
+  w.on('closed', () => frames.delete(w));
+}
+
+/** Fichier local d'une fenêtre secondaire : YouTube téléchargé (progression envoyée à la fenêtre) ou chemin tel quel. */
+function localFile(file: string, w: BrowserWindow): Promise<string> {
+  if (!isYoutubeUrl(file)) return Promise.resolve(file);
+  return youtubeLocal(file, (pct) => { if (!w.isDestroyed()) w.webContents.send('youtube:progress', pct); });
+}
+
+/** Miniature YouTube (https, i.ytimg.com) réduite en data URL ; absente en cas d'échec. */
+async function youtubeThumb(url: string | undefined): Promise<string | undefined> {
+  if (!url || !/^https:\/\/i\d?\.ytimg\.com\//.test(url)) return undefined;
+  try {
+    const res = await net.fetch(url);
+    if (!res.ok) return undefined;
+    const buf = await sharp(Buffer.from(await res.arrayBuffer())).resize(96, 96, { fit: 'cover' }).png().toBuffer();
+    return 'data:image/png;base64,' + buf.toString('base64');
+  } catch { return undefined; }
 }
 
 /** Découpe reçue de l'interface : seuls des nombres et un mode connu passent. */
@@ -146,20 +185,52 @@ function registerIpc(): void {
   });
   ipcMain.handle('editor:open', (_e, req: EditorOpen) => {
     const kind = typeof req?.file === 'string' ? kindOf(req.file) : null;
-    if ((kind !== 'audio' && kind !== 'video') || !fs.existsSync(req.file)) throw new Error('Fichier audio introuvable.');
-    openEditor({ id: String(req.id), file: req.file, edit: cleanEdit(req.edit) });
+    const ok = kind === 'youtube' || ((kind === 'audio' || kind === 'video') && fs.existsSync(req.file));
+    if (!ok) throw new Error('Fichier audio introuvable.');
+    const name = typeof req.name === 'string' && req.name ? req.name : undefined;
+    openEditor({ id: String(req.id), file: req.file, name, edit: cleanEdit(req.edit) });
   });
-  // La fenêtre de l'éditeur demande son fichier : durée et onde calculées ici (FFmpeg).
+  // La fenêtre de l'éditeur demande son fichier : durée et onde calculées ici (FFmpeg) ; YouTube téléchargé d'abord.
   ipcMain.handle('editor:data', async (e): Promise<EditorData> => {
     const w = BrowserWindow.fromWebContents(e.sender);
     const req = w ? editors.get(w) : undefined;
-    if (!req) throw new Error('Aucun fichier pour cette fenêtre.');
-    const info = await probe(req.file);
+    if (!w || !req) throw new Error('Aucun fichier pour cette fenêtre.');
+    const file = await localFile(req.file, w);
+    const info = await probe(file);
     if (!info.hasAudio) throw new Error('Ce fichier ne contient pas de son.');
     if (!info.duration) throw new Error('Durée du fichier illisible.');
-    const { peaks, perSecond } = await audioPeaks(req.file, info.duration);
-    return { name: path.basename(req.file), file: req.file, duration: info.duration, peaks, peaksPerSecond: perSecond, edit: req.edit };
+    const { peaks, perSecond } = await audioPeaks(file, info.duration);
+    return { name: req.name ?? path.basename(req.file), file, duration: info.duration, peaks, peaksPerSecond: perSecond, edit: req.edit };
   });
+  ipcMain.handle('frame:open', (_e, req: FrameOpen) => {
+    if (typeof req?.url !== 'string' || !isYoutubeUrl(req.url)) throw new Error('Lien YouTube non reconnu.');
+    const at = Number.isFinite(req.at) && req.at >= 0 ? req.at : 0;
+    openFrame({ id: String(req.id), url: req.url, name: String(req.name || 'Vidéo YouTube'), at });
+  });
+  // La fenêtre « Choisir l'image » demande sa vidéo : téléchargée d'abord (dossier temporaire).
+  ipcMain.handle('frame:data', async (e): Promise<FrameData> => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    const req = w ? frames.get(w) : undefined;
+    if (!w || !req) throw new Error('Aucune vidéo pour cette fenêtre.');
+    const file = await localFile(req.url, w);
+    const info = await videoInfo(file);
+    if (!info.duration) throw new Error('Durée de la vidéo illisible.');
+    return { name: req.name, file, duration: info.duration, fps: info.fps && info.fps > 0 ? info.fps : 25, at: Math.min(req.at, info.duration) };
+  });
+  ipcMain.handle('frame:apply', (e, at: number) => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    const req = w ? frames.get(w) : undefined;
+    if (!w || !req || !Number.isFinite(at) || at < 0) return;
+    const result: FrameResult = { id: req.id, at };
+    win?.webContents.send('frame:result', result);
+    w.close();
+  });
+  ipcMain.handle('youtube:info', async (_e, url: string): Promise<YoutubeInfoDto> => {
+    const info = await youtubeInfo(url);
+    return { title: info.title, duration: info.duration, thumb: await youtubeThumb(info.thumbnail) };
+  });
+  ipcMain.handle('youtube:version', () => youtubeToolVersion());
+  ipcMain.handle('youtube:update', () => updateYoutubeTool());
   // Découpe validée : renvoyée à la fenêtre principale, l'éditeur se ferme.
   ipcMain.handle('editor:apply', (e, edit: AudioEdit) => {
     const w = BrowserWindow.fromWebContents(e.sender);
@@ -185,8 +256,16 @@ if (!gotLock) {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   void app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
+    configureYoutube({
+      bundled: bundledYtDlp(),
+      toolDir: path.join(app.getPath('userData'), 'outils'),
+      cacheDir: path.join(os.tmpdir(), `convertisseur-youtube-${process.pid}`),
+      nodePath: process.execPath,
+    });
     registerIpc();
     createWindow();
   });
   app.on('window-all-closed', () => app.quit());
+  // Vidéos YouTube téléchargées pour l'éditeur ou le choix de l'image : effacées à la fermeture.
+  app.on('will-quit', () => { try { clearYoutubeCache(); } catch { /* dossier temporaire : sans importance */ } });
 }

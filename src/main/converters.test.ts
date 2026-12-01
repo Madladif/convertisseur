@@ -14,8 +14,13 @@ import { mdToEpub } from './converters/mdToEpub';
 import { spawnSync } from 'node:child_process';
 import { audioPeaks, checkCut, checkCuts, ffmpegPath, parseDuration, probe } from './converters/audio';
 import { keptZones, normalizeZones, totalLength } from '../shared/audioEdit';
+import { imageToPdf, pageLayout } from './converters/imageToPdf';
+import { cutVideo, grabFrame, videoInfo } from './converters/video';
+import { downloadPercent, ytError } from './converters/youtube';
 import { runJob, writeUnique } from './jobs';
-import { IMAGE_TARGETS, formatTime, kindOf, outputExt, parseTime, targetsFor } from '../shared/formats';
+import {
+  IMAGE_TARGETS, formatInstant, formatTime, isYoutubeUrl, kindOf, outputExt, parseTime, safeFileName, targetsFor,
+} from '../shared/formats';
 import { DEFAULT_OPTIONS } from '../shared/types';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'convertisseur-test-'));
@@ -236,4 +241,119 @@ test('audio : plusieurs morceaux mis bout à bout (MP3 et même format), onde', 
   assert.equal(perSecond, 100);
   assert.ok(Math.abs(peaks.length - 600) <= 2, `600 tranches attendues, ${peaks.length}`);
   assert.ok(Math.min(...peaks.subarray(10, 590)) > 10, 'onde non vide');
+});
+
+test('formats : image vers PDF, liens YouTube, noms, instants', () => {
+  assert.deepEqual(targetsFor('image').slice(-1), ['pdf']);
+  assert.equal(kindOf('https://www.youtube.com/watch?v=abc123'), 'youtube');
+  assert.equal(kindOf('https://youtu.be/abc123'), 'youtube');
+  assert.equal(kindOf('http://www.youtube.com/watch?v=abc'), null, 'http refusé');
+  assert.ok(!isYoutubeUrl('https://example.com/youtube.com/x'));
+  assert.ok(!isYoutubeUrl('--exec calc https://youtu.be/x'), 'pas d\'option glissée dans le lien');
+  assert.deepEqual(targetsFor('youtube'), ['mp4', 'mp3', 'png', 'jpg']);
+  assert.equal(safeFileName('Clip : « A/B » ? *officiel*.'), 'Clip « A B » officiel');
+  assert.equal(safeFileName('   '), 'video');
+  assert.equal(formatInstant(83.456), '1:23,46');
+  assert.ok(Math.abs(parseTime(formatInstant(83.456))! - 83.46) < 1e-9);
+});
+
+/** Vérifie la table xref : chaque objet commence bien à l'octet annoncé. */
+function checkPdf(pdf: Buffer): string {
+  const text = pdf.toString('latin1');
+  assert.ok(text.startsWith('%PDF-1.4') && text.trimEnd().endsWith('%%EOF'));
+  const xref = Number(/startxref\n(\d+)/.exec(text)![1]);
+  assert.ok(text.startsWith('xref', xref));
+  const rows = text.slice(xref).split('\n').slice(3).filter((l) => / n $/.test(l));
+  rows.forEach((row, i) => assert.ok(text.startsWith(`${i + 1} 0 obj`, Number(row.slice(0, 10))), `objet ${i + 1}`));
+  return text;
+}
+
+test('image → PDF : A4 orienté, JPG tel quel, transparence, nom de sortie', async () => {
+  const dir = tmp();
+  // Image large et transparente : page en paysage, masque de transparence.
+  const png = path.join(dir, 'large.png');
+  await sharp({ create: { width: 300, height: 100, channels: 4, background: { r: 0, g: 0, b: 255, alpha: 0.5 } } }).png().toFile(png);
+  const t1 = checkPdf(await imageToPdf(png, 20));
+  assert.match(t1, /\/MediaBox \[0 0 841\.89 595\.28\]/);
+  assert.match(t1, /\/SMask 6 0 R/);
+  assert.match(t1, /\/FlateDecode/);
+
+  // JPG haut : page en portrait, fichier copié tel quel (sans perte).
+  const jpg = path.join(dir, 'haut.jpg');
+  await sharp({ create: { width: 100, height: 200, channels: 3, background: { r: 10, g: 200, b: 10 } } }).jpeg().toFile(jpg);
+  const pdf = await imageToPdf(jpg, 10);
+  const t2 = checkPdf(pdf);
+  assert.match(t2, /\/MediaBox \[0 0 595\.28 841\.89\]/);
+  assert.match(t2, /\/DCTDecode/);
+  assert.ok(pdf.includes(fs.readFileSync(jpg)), 'JPG embarqué tel quel');
+  assert.doesNotMatch(t2, /SMask/);
+
+  // Mise en page : centrée, ajustée aux marges.
+  const l = pageLayout(100, 200, 10);
+  assert.ok(Math.abs(l.h - (841.89 - 2 * 10 * 72 / 25.4)) < 0.01);
+  assert.ok(Math.abs(l.x * 2 + l.w - 595.28) < 0.01);
+
+  // Par la file : format d'entrée lu par notre lecteur (BMP), redimensionnement ignoré.
+  const bmp = path.join(dir, 'icone.bmp');
+  fs.writeFileSync(bmp, await convertImage(png, 'bmp', NO_RESIZE));
+  const opts = { ...DEFAULT_OPTIONS, resize: { mode: 'percent', percent: 10, lock: true } as const };
+  const out = await runJob({ id: '1', file: bmp, target: 'pdf' }, dir, opts, () => undefined);
+  assert.equal(path.basename(out), 'icone.pdf');
+  assert.match(checkPdf(fs.readFileSync(out)), /\/Width 300 \/Height 100/);
+
+  // Relecture par pdf.js : une page, une image décodée à la bonne taille et aux bonnes couleurs.
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  for (const [file, w, h] of [[out, 300, 100], [jpg, 100, 200]] as const) {
+    const data = new Uint8Array(file === jpg ? pdf : fs.readFileSync(out));
+    const task = pdfjs.getDocument({ data, verbosity: 0 });
+    const doc = await task.promise;
+    assert.equal(doc.numPages, 1);
+    const page = await doc.getPage(1);
+    const ops = await page.getOperatorList();
+    const i = ops.fnArray.indexOf(pdfjs.OPS.paintImageXObject);
+    assert.ok(i >= 0, 'image dessinée');
+    const img = await new Promise<{ width: number; height: number }>((r) => page.objs.get(ops.argsArray[i][0] as string, r));
+    assert.deepEqual([img.width, img.height], [w, h]);
+    await task.destroy();
+  }
+});
+
+test('vidéo : passage en MP4, image à un instant, cadence', async () => {
+  const dir = tmp();
+  // 4 s à 25 images/s : noir 2 s puis blanc 2 s, avec du son.
+  const src = makeMedia(path.join(dir, 'film.mp4'), [
+    '-f', 'lavfi', '-i', 'color=c=black:s=64x48:r=25:d=2', '-f', 'lavfi', '-i', 'color=c=white:s=64x48:r=25:d=2',
+    '-f', 'lavfi', '-i', 'sine=duration=4', '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]', '-map', '[v]', '-map', '2:a',
+    '-c:v', 'mpeg4', '-c:a', 'aac', '-shortest',
+  ]);
+  const info = await videoInfo(src);
+  assert.equal(info.fps, 25);
+  assert.ok(Math.abs(info.duration! - 4) < 0.1);
+
+  const whole = path.join(dir, 'entier.mp4');
+  await cutVideo(src, whole, undefined, () => undefined);
+  assert.deepEqual(fs.readFileSync(whole), fs.readFileSync(src), 'sans passage : copie telle quelle');
+
+  const part = path.join(dir, 'passage.mp4');
+  await cutVideo(src, part, { start: 1, end: 2.5 }, () => undefined);
+  const p = await probe(part);
+  assert.ok(p.hasAudio && Math.abs(p.duration! - 1.5) < 0.15, `durée ${p.duration}`);
+
+  const dark = path.join(dir, 'noir.png');
+  await grabFrame(src, dark, 1, 'png');
+  const light = path.join(dir, 'blanc.jpg');
+  await grabFrame(src, light, 3, 'jpg');
+  const mean = async (f: string) => (await sharp(f).stats()).channels[0].mean;
+  assert.ok(await mean(dark) < 30, 'image noire à 1 s');
+  assert.ok(await mean(light) > 220, 'image blanche à 3 s');
+  assert.equal((await sharp(light).metadata()).format, 'jpeg');
+  await assert.rejects(grabFrame(src, path.join(dir, 'trop.png'), 9, 'png'), /dépasse/);
+});
+
+test('YouTube : progression et erreurs de l\'outil', () => {
+  assert.equal(downloadPercent('[download]  42.5% of ~  12.34MiB at  1.00MiB/s ETA 00:10'), 42.5);
+  assert.equal(downloadPercent('[download] Destination: video.f137.mp4'), undefined);
+  assert.match(ytError('WARNING: x\nERROR: [youtube] abc: Video unavailable'), /indisponible/);
+  assert.match(ytError('ERROR: [youtube] abc: Sign in to confirm your age'), /réservée/);
+  assert.match(ytError('ERROR: Requested format is not available'), /Mettre à jour l'outil YouTube/);
 });

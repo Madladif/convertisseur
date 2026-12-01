@@ -1,6 +1,6 @@
 // Pont entre l'interface et le côté main (seules ces fonctions sont exposées).
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Api, EditorResult, JobUpdate } from '../shared/types';
+import type { Api, EditorResult, FrameResult, JobUpdate } from '../shared/types';
 
 const api: Api = {
   pickFiles: () => ipcRenderer.invoke('files:pick'),
@@ -27,6 +27,22 @@ const api: Api = {
     const handler = (_e: unknown, u: JobUpdate) => cb(u);
     ipcRenderer.on('job:update', handler);
     return () => ipcRenderer.removeListener('job:update', handler);
+  },
+  youtubeInfo: (url) => ipcRenderer.invoke('youtube:info', url),
+  youtubeToolVersion: () => ipcRenderer.invoke('youtube:version'),
+  youtubeUpdate: () => ipcRenderer.invoke('youtube:update'),
+  openFrame: (req) => ipcRenderer.invoke('frame:open', req),
+  frameData: () => ipcRenderer.invoke('frame:data'),
+  frameApply: (at) => ipcRenderer.invoke('frame:apply', at),
+  onFrameResult: (cb) => {
+    const handler = (_e: unknown, r: FrameResult) => cb(r);
+    ipcRenderer.on('frame:result', handler);
+    return () => ipcRenderer.removeListener('frame:result', handler);
+  },
+  onDownloadProgress: (cb) => {
+    const handler = (_e: unknown, pct: number) => cb(pct);
+    ipcRenderer.on('youtube:progress', handler);
+    return () => ipcRenderer.removeListener('youtube:progress', handler);
   },
   updateInfo: () => ipcRenderer.invoke('update:info'),
   updateInstall: () => ipcRenderer.invoke('update:install'),

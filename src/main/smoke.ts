@@ -9,6 +9,7 @@ import { audioPeaks, ffmpegPath, probe } from './converters/audio';
 import { mdToEpub } from './converters/mdToEpub';
 import { pdfToText } from './converters/pdfToText';
 import { textToPdf } from './converters/textToPdf';
+import { configureYoutube, youtubeToolVersion } from './converters/youtube';
 
 // Electron n'écrit pas toujours dans la console : le résultat va aussi dans dist/smoke.log.
 const LOG = path.join(__dirname, '..', 'smoke.log');
@@ -110,6 +111,63 @@ async function main(): Promise<void> {
   fs.writeFileSync(path.join(__dirname, '..', 'editeur.png'), (await ed.webContents.capturePage()).toPNG());
   log('--- éditeur ---\nzones :', zonesText, '\ngarder :', keepText, '\nsupprimer :', delText);
   if (!zonesText.includes('0:01') || !keepText.includes('0:01') || !delText.includes('2 morceaux')) throw new Error('éditeur : zone non tracée');
+
+  // Outil YouTube (sans réseau) : version, option du moteur JavaScript acceptée, Electron lancé comme Node.js.
+  const bundled = path.join(__dirname, '..', '..', 'vendor', 'yt-dlp.exe');
+  if (fs.existsSync(bundled)) {
+    configureYoutube({ bundled, toolDir: path.join(dir, 'outils'), cacheDir: path.join(dir, 'cache'), nodePath: process.execPath });
+    log('--- YouTube ---\noutil :', await youtubeToolVersion());
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
+    const nodeV = spawnSync(process.execPath, ['--version'], { env, encoding: 'utf8' }).stdout.trim();
+    const dbg = spawnSync(bundled, ['--no-config', '--js-runtimes', `node:${process.execPath}`, '-v'], { env, encoding: 'utf8' });
+    const runtimes = /JS runtimes: (.*)/.exec(dbg.stderr)?.[1] ?? '';
+    log('Electron comme Node.js :', nodeV, '\nmoteurs JavaScript vus par yt-dlp :', runtimes);
+    if (!/^v\d+/.test(nodeV) || !/node/i.test(runtimes)) throw new Error('YouTube : moteur JavaScript (Node.js) non reconnu');
+  } else log('--- YouTube ---\nvendor\\yt-dlp.exe absent : npm run ytdlp');
+
+  // Ligne YouTube (infos simulées) et image vers PDF dans « Images vers ».
+  ipcMain.handle('youtube:info', () => ({ title: 'Ma vidéo', duration: 4 }));
+  ipcMain.handle('youtube:version', () => 'test');
+  await win.webContents.executeJavaScript(`(() => {
+    const input = document.querySelector('#zone-lien-youtube input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'https://www.youtube.com/watch?v=essai');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await new Promise((r) => setTimeout(r, 200));
+  await win.webContents.executeJavaScript('document.querySelector("#zone-lien-youtube button").click()');
+  await new Promise((r) => setTimeout(r, 600));
+  const ytJs = '[...document.querySelectorAll(".job")].find((j) => j.innerText.includes("Ma vidéo"))';
+  const ytOptions: string = await win.webContents.executeJavaScript(`[...${ytJs}.querySelectorAll("option")].map((o) => o.textContent).join(" | ")`);
+  await win.webContents.executeJavaScript(`(() => { const s = ${ytJs}.querySelector("select"); s.value = "png"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await new Promise((r) => setTimeout(r, 300));
+  const ytText: string = await win.webContents.executeJavaScript(`${ytJs}.innerText`);
+  const imageOut: string = await win.webContents.executeJavaScript('[...document.querySelectorAll(".queue__select option")].map((o) => o.textContent).join(" ")');
+  const panel: string = await win.webContents.executeJavaScript('document.querySelector("#zone-youtube").innerText');
+  fs.writeFileSync(path.join(__dirname, '..', 'interface-youtube.png'), (await win.webContents.capturePage()).toPNG());
+  log('--- ligne YouTube ---\nformats :', ytOptions, '\nligne :', ytText.replace(/\n/g, ' / '), '\nImages vers :', imageOut);
+  if (!ytOptions.includes('Image PNG') || !ytOptions.includes('Vidéo MP4') || !ytText.includes("Choisir l'image") || !ytText.includes('0:04')) throw new Error('ligne YouTube incomplète');
+  if (!imageOut.includes('PDF') || !panel.includes("Mettre à jour l'outil YouTube")) throw new Error('PDF ou panneau YouTube absent');
+
+  // Fenêtre « Choisir l'image » : vidéo locale à 25 images/s, une image en avant, instant renvoyé.
+  const film = path.join(dir, 'film.mp4');
+  spawnSync(ffmpegPath(), ['-hide_banner', '-nostdin', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25:duration=4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', film]);
+  let applied = -1;
+  ipcMain.handle('frame:data', () => ({ name: 'Ma vidéo', file: film, duration: 4, fps: 25, at: 1 }));
+  ipcMain.handle('frame:apply', (_e, at: number) => { applied = at; });
+  const fr = new BrowserWindow({ show: false, width: 1000, height: 720, webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true } });
+  await fr.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { hash: 'frame' });
+  await new Promise((r) => setTimeout(r, 1500));
+  await fr.webContents.executeJavaScript('[...document.querySelectorAll(".frame__bar button")].find((b) => b.textContent.includes("Image ▶")).click()');
+  await new Promise((r) => setTimeout(r, 500));
+  const instant: string = await fr.webContents.executeJavaScript('document.querySelector("#image-instant").innerText');
+  const playable: boolean = await fr.webContents.executeJavaScript('document.querySelector(".frame__video").readyState >= 2');
+  fr.show();
+  await new Promise((r) => setTimeout(r, 500));
+  fs.writeFileSync(path.join(__dirname, '..', 'choix-image.png'), (await fr.webContents.capturePage()).toPNG());
+  await fr.webContents.executeJavaScript('[...document.querySelectorAll(".frame__bar button")].find((b) => b.textContent.includes("Prendre")).click()');
+  await new Promise((r) => setTimeout(r, 300));
+  log('--- choix de l\'image ---\ninstant :', instant, '\nvidéo lisible :', playable, '\nrenvoyé :', applied);
+  if (!instant.startsWith('0:01,04') || !playable || Math.abs(applied - 1.04) > 0.001) throw new Error('choix de l\'image : instant incorrect');
   log('SMOKE OK');
 }
 

@@ -8,7 +8,7 @@ import { decodeBmp, encodeBmp } from './bmp';
 import { encodeIco, extractIcoPng } from './ico';
 
 /** Ouvre l'image source, quel que soit son format. */
-function open(file: string): sharp.Sharp {
+export function open(file: string): sharp.Sharp {
   const ext = extOf(file);
   if (ext === 'bmp') {
     const raw = decodeBmp(fs.readFileSync(file));
