@@ -5,7 +5,10 @@
 - Ajout par glisser-déposer ou bouton « Ajouter des fichiers ».
 - Plusieurs fichiers à la fois, de types mélangés.
 - Chaque ligne a son format de sortie.
-- « Images vers » change le format de toutes les images de la liste.
+- Bouton « Convertir » sur chaque ligne : lance cette ligne seule (grisé pendant un lot) ; le bouton du bas convertit tout.
+- Réglages dans chaque ligne (bouton « Réglages ») : seulement ceux du format (taille des images, marges PDF, EPUB, débit MP3) ; une nouvelle ligne reprend les derniers réglages utilisés.
+- Entête : « Ajouter des fichiers », « Ajouter un lien » (champ YouTube déplié) ; « Retirer les terminés », « Tout vider » à droite.
+- Bouton « Paramètres » (haut à droite) : format d'image par défaut des nouveaux ajouts, liste des conversions possibles, mise à jour de l'outil YouTube.
 - Miniature des images en entrée ; poids du fichier en entrée et en sortie (o, Ko, Mo, Go).
 - Dupliquer une ligne : même source, autre format (ou autre passage audio).
 - Retrait d'une ligne, des terminés, ou de toute la liste.
@@ -30,12 +33,12 @@
 
 ## Image vers PDF
 
-- Toutes les images d'entrée (PNG, JPG, WebP, AVIF, GIF, TIFF, BMP, ICO, SVG) vers PDF ; aussi dans « Images vers ».
+- Toutes les images d'entrée (PNG, JPG, WebP, AVIF, GIF, TIFF, BMP, ICO, SVG) vers PDF .
 - Un PDF par image, une page A4.
 - Orientation automatique : paysage si l'image est plus large que haute.
-- Image centrée et ajustée aux marges (réglage commun avec Texte vers PDF).
+- Image centrée et ajustée aux marges (marges réglables par ligne).
 - Sans perte : JPG copié tel quel, autres formats compressés sans perte ; transparence gardée ; photo redressée (EXIF).
-- Redimensionnement ignoré (panneau masqué si toutes les images vont en PDF).
+- Redimensionnement ignoré (non proposé sur une ligne vers PDF).
 
 ## Texte vers PDF
 

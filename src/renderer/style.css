@@ -22,8 +22,6 @@ h1, h2, p { margin: 0; }
 /* File de conversions */
 .queue { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .queue__bar { display: flex; align-items: center; gap: var(--gap); padding: 8px var(--pad); }
-.queue__all { flex-direction: row; align-items: center; gap: 6px; color: var(--text); font-size: 12px; }
-.queue__select { width: 90px; }
 
 .drop { flex: 1; margin: var(--pad); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border: 2px dashed var(--border); border-radius: var(--radius-panel); color: var(--muted); text-align: center; padding: var(--pad); }
 .drop--over { border-color: var(--color-primary); }
@@ -96,9 +94,14 @@ h1, h2, p { margin: 0; }
 .frame__bar { display: flex; align-items: center; gap: var(--gap); padding: 8px var(--pad); flex-wrap: wrap; }
 .frame__time { min-width: 120px; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
 
-/* Options */
-.options { width: 280px; flex: none; display: flex; flex-direction: column; gap: var(--gap); overflow-y: auto; }
-.opt { padding: var(--pad); display: flex; flex-direction: column; gap: 8px; }
+/* Réglages (dans chaque ligne, et dans les Paramètres) */
+.opt { padding: 0; margin: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.job__opts { grid-column: 1 / -1; padding-left: 50px; max-width: 420px; }
+.set { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.set__title { margin: 0; font-size: 12px; font-weight: 700; color: var(--text); }
+.set__list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.modal--wide { width: 560px; max-height: 90vh; overflow-y: auto; }
+.job__convert { height: 22px; padding: 0 8px; }
 .opt__title { font-size: 12px; font-weight: 700; color: var(--accent-text); }
 .opt__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .opt__row { flex-direction: row; align-items: center; justify-content: space-between; color: var(--text); font-size: 12px; }

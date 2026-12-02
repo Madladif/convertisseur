@@ -128,6 +128,8 @@ async function main(): Promise<void> {
   // Ligne YouTube (infos simulées) et image vers PDF dans « Images vers ».
   ipcMain.handle('youtube:info', () => ({ title: 'Ma vidéo', duration: 4 }));
   ipcMain.handle('youtube:version', () => 'test');
+  await win.webContents.executeJavaScript('document.querySelector("#bouton-lien").click()');
+  await new Promise((r) => setTimeout(r, 200));
   await win.webContents.executeJavaScript(`(() => {
     const input = document.querySelector('#zone-lien-youtube input');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'https://www.youtube.com/watch?v=essai');
@@ -141,12 +143,20 @@ async function main(): Promise<void> {
   await win.webContents.executeJavaScript(`(() => { const s = ${ytJs}.querySelector("select"); s.value = "png"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
   await new Promise((r) => setTimeout(r, 300));
   const ytText: string = await win.webContents.executeJavaScript(`${ytJs}.innerText`);
-  const imageOut: string = await win.webContents.executeJavaScript('[...document.querySelectorAll(".queue__select option")].map((o) => o.textContent).join(" ")');
-  const panel: string = await win.webContents.executeJavaScript('document.querySelector("#zone-youtube").innerText');
   fs.writeFileSync(path.join(__dirname, '..', 'interface-youtube.png'), (await win.webContents.capturePage()).toPNG());
+  // Paramètres : format d'image par défaut, liste des conversions, outil YouTube.
+  await win.webContents.executeJavaScript('document.querySelector("#bouton-parametres").click()');
+  await new Promise((r) => setTimeout(r, 300));
+  const imageOut: string = await win.webContents.executeJavaScript('[...document.querySelectorAll("#zone-parametres select option")].map((o) => o.textContent).join(" ")');
+  const panel: string = await win.webContents.executeJavaScript('document.querySelector("#zone-parametres").innerText');
+  fs.writeFileSync(path.join(__dirname, '..', 'interface-parametres.png'), (await win.webContents.capturePage()).toPNG());
+  await win.webContents.executeJavaScript('[...document.querySelectorAll("#zone-parametres .m-btn--primary")][0].click()');
   log('--- ligne YouTube ---\nformats :', ytOptions, '\nligne :', ytText.replace(/\n/g, ' / '), '\nImages vers :', imageOut);
   if (!ytOptions.includes('Image PNG') || !ytOptions.includes('Vidéo MP4') || !ytText.includes("Choisir l'image") || !ytText.includes('0:04')) throw new Error('ligne YouTube incomplète');
-  if (!imageOut.includes('PDF') || !panel.includes("Mettre à jour l'outil YouTube")) throw new Error('PDF ou panneau YouTube absent');
+  if (!imageOut.includes('PDF') || !panel.includes("Mettre à jour l'outil YouTube") || !panel.includes('Conversions possibles')) throw new Error('Paramètres incomplets');
+  // Bouton « Convertir » par ligne et réglages dépliables (ligne YouTube vers PNG : ni l'un ni l'autre réglage).
+  const rowBtns: string = await win.webContents.executeJavaScript(`${ytJs}.innerText`);
+  if (!rowBtns.includes('Convertir')) throw new Error('ligne : bouton Convertir absent');
 
   // Fenêtre « Choisir l'image » : vidéo locale à 25 images/s, une image en avant, instant renvoyé.
   const film = path.join(dir, 'film.mp4');

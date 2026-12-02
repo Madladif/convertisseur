@@ -31,6 +31,10 @@ interface Item {
   edit?: AudioEdit;
   /** YouTube vers image : instant de l'image (« m:ss,cc », vide = début de la vidéo). */
   at: string;
+  /** Réglages propres à la ligne (taille, marges, EPUB, débit). */
+  opts: ConvertOptions;
+  /** Réglages dépliés. */
+  showOpts: boolean;
 }
 
 const KIND_LABEL: Record<Kind, string> = { image: 'Image', txt: 'Texte', md: 'Markdown', pdf: 'PDF', epub: 'EPUB', audio: 'Audio', video: 'Vidéo', youtube: 'YouTube' };
@@ -53,7 +57,98 @@ const STATUS_LABEL: Record<Item['status'], string> = {
   idle: '○ En attente', queued: '○ En file', running: '◔ En cours', done: '✔ Terminé', error: '✖ Erreur', cancelled: '– Annulé',
 };
 
-const STORAGE = 'convertisseur.settings.v1';
+/** Familles listées dans les Paramètres : (famille, libellé, entrées). */
+const CONVERSIONS: [Kind, string, string][] = [
+  ['image', 'Images', 'PNG, JPG, WebP, AVIF, GIF, TIFF, BMP, ICO, SVG'],
+  ['txt', 'Texte', '.txt'], ['md', 'Markdown', '.md'], ['pdf', 'PDF', 'avec texte'], ['epub', 'EPUB', 'ajouté à la liste'],
+  ['audio', 'Audio', 'MP3, WAV, FLAC, OGG, M4A, AAC, OPUS, WMA'], ['video', 'Vidéo', 'son de MP4, MKV, MOV, AVI'], ['youtube', 'YouTube', 'lien'],
+];
+
+/** Réglages utiles à une ligne selon son format d'entrée et de sortie (null = aucun). */
+type Section = 'resize' | 'pdf' | 'epub' | 'audio';
+function settingsOf(it: Item): Section | null {
+  if (it.kind === 'image') return it.target === 'pdf' ? 'pdf' : 'resize';
+  if (it.kind === 'txt') return 'pdf';
+  if (it.kind === 'md') return it.target === 'epub' ? 'epub' : 'pdf';
+  if (isMedia(it.kind) || it.kind === 'youtube') return it.target === 'mp3' ? 'audio' : null;
+  return null;
+}
+
+const num = (v: string) => Math.max(0, Math.floor(Number(v) || 0));
+
+/** Réglages d'une ligne : seulement ceux qui concernent son format. */
+function LineSettings({ it, set, pickCover, disabled }: { it: Item; set: (patch: Partial<ConvertOptions>) => void; pickCover: () => void; disabled: boolean }) {
+  const o = it.opts;
+  const r = o.resize;
+  const setResize = (patch: Partial<ConvertOptions['resize']>) => set({ resize: { ...r, ...patch } });
+  const setEpub = (patch: Partial<ConvertOptions['epub']>) => set({ epub: { ...o.epub, ...patch } });
+  switch (settingsOf(it)) {
+    case 'resize': return (
+      <fieldset className="opt" disabled={disabled}>
+        <h3 className="set__title">Redimensionner l'image</h3>
+        <div className="m-seg" role="group" aria-label="Mode de redimensionnement">
+          {([['none', 'Aucun'], ['px', 'Pixels'], ['percent', 'Pourcentage']] as const).map(([m, label]) => (
+            <button key={m} aria-pressed={r.mode === m} onClick={() => setResize({ mode: m })}>{label}</button>
+          ))}
+        </div>
+        {r.mode === 'px' && (
+          <div className="opt__grid">
+            <label>Largeur<input className="m-field" type="number" min={0} value={r.width || ''} placeholder="auto" onChange={(e) => setResize({ width: num(e.target.value) })} /></label>
+            <label>Hauteur<input className="m-field" type="number" min={0} value={r.height || ''} placeholder="auto" onChange={(e) => setResize({ height: num(e.target.value) })} /></label>
+          </div>
+        )}
+        {r.mode === 'percent' && (
+          <label className="opt__row">Taille (%)<input className="m-field opt__short" type="number" min={1} max={1000} value={r.percent ?? 100} onChange={(e) => setResize({ percent: Math.max(1, num(e.target.value)) })} /></label>
+        )}
+        {r.mode === 'px' && (
+          <label className="opt__check"><input type="checkbox" checked={r.lock} onChange={(e) => setResize({ lock: e.target.checked })} /> Verrouiller le ratio</label>
+        )}
+        {r.mode === 'px' && r.lock && <p className="opt__hint">Avec les deux valeurs, l'image tient dans le cadre sans être déformée.</p>}
+      </fieldset>
+    );
+    case 'pdf': return (
+      <fieldset className="opt" disabled={disabled}>
+        <h3 className="set__title">PDF</h3>
+        <label className="opt__row">Marges (mm)
+          <input className="m-field opt__short" type="number" min={0} max={60} value={o.pdf.marginMm}
+            onChange={(e) => set({ pdf: { marginMm: Math.min(60, num(e.target.value)) } })} />
+        </label>
+        <p className="opt__hint">Format A4.{it.kind === 'image' ? ' Une page, en paysage si l\'image est plus large que haute, centrée, sans perte de qualité.' : ''}</p>
+      </fieldset>
+    );
+    case 'epub': return (
+      <fieldset className="opt opt--epub" disabled={disabled}>
+        <h3 className="set__title">EPUB</h3>
+        <label>Titre<input className="m-field" value={o.epub.title} placeholder="Premier titre du texte" onChange={(e) => setEpub({ title: e.target.value })} /></label>
+        <label>Auteur<input className="m-field" value={o.epub.author} onChange={(e) => setEpub({ author: e.target.value })} /></label>
+        <label>Langue
+          <select className="m-field" value={o.epub.language} onChange={(e) => setEpub({ language: e.target.value })}>
+            <option value="fr">Français</option><option value="en">Anglais</option><option value="de">Allemand</option>
+            <option value="es">Espagnol</option><option value="it">Italien</option>
+          </select>
+        </label>
+        <div className="opt__cover">
+          <button className="m-btn" onClick={pickCover}>Couverture…</button>
+          <span className="opt__file" title={o.epub.cover}>{o.epub.cover ? basename(o.epub.cover) : 'Aucune'}</span>
+          {o.epub.cover && <button className="m-icon-btn" title="Retirer la couverture" onClick={() => setEpub({ cover: '' })}>✖</button>}
+        </div>
+      </fieldset>
+    );
+    case 'audio': return (
+      <fieldset className="opt" disabled={disabled}>
+        <h3 className="set__title">MP3</h3>
+        <label className="opt__row">Débit
+          <select className="m-field opt__short" value={o.audio.bitrate} onChange={(e) => set({ audio: { bitrate: Number(e.target.value) } })}>
+            {AUDIO_BITRATES.map((b) => <option key={b} value={b}>{b} kbit/s</option>)}
+          </select>
+        </label>
+      </fieldset>
+    );
+    default: return null;
+  }
+}
+
+const STORAGE ='convertisseur.settings.v1';
 interface Saved { options: ConvertOptions; outputDir: string; imageTarget: ImageTarget }
 
 function loadSaved(): Partial<Saved> {
@@ -123,6 +218,8 @@ export function App() {
   const [outputDir, setOutputDir] = useState(saved.outputDir ?? '');
   const [imageTarget, setImageTarget] = useState<ImageTarget>(IMAGE_OUT.includes(saved.imageTarget as ImageTarget) ? saved.imageTarget! : 'png');
   const [link, setLink] = useState('');
+  const [showLink, setShowLink] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   /** Outil YouTube : version, ou message de la mise à jour. */
   const [ytTool, setYtTool] = useState('');
   const [ytBusy, setYtBusy] = useState(false);
@@ -193,13 +290,13 @@ export function App() {
       // EPUB ajouté : aucune conversion (aperçu seulement) ; « epub » sert juste de valeur de ligne.
       const target = kind === 'image' ? imageTarget : targetsFor(kind)[0] ?? 'epub';
       const name = kind === 'youtube' ? 'Vidéo YouTube (lecture des infos…)' : basename(file);
-      fresh.push({ id: String(nextId++), file, name, kind, target, status: 'idle', progress: 0, start: '', end: '', at: '' });
+      fresh.push({ id: String(nextId++), file, name, kind, target, status: 'idle', progress: 0, start: '', end: '', at: '', opts: structuredClone(options), showOpts: false });
     }
     setNotice(skipped ? `${skipped} élément(s) ignoré(s) : format non pris en charge.` : '');
     const added = fresh.filter((f) => !items.some((l) => l.file === f.file && l.status === 'idle' && l.target === f.target));
     setItems((list) => [...list, ...added]);
     for (const it of added) void loadInfo(it);
-  }, [imageTarget, items, loadInfo]);
+  }, [imageTarget, items, loadInfo, options]);
 
   // Colle un ou plusieurs liens YouTube (séparés par des espaces ou des retours à la ligne).
   const addLinks = () => {
@@ -209,13 +306,14 @@ export function App() {
     if (bad.length) { setNotice(`Lien YouTube non reconnu : ${bad[0]}`); return; }
     addFiles(links);
     setLink('');
+    setShowLink(false);
   };
 
   // Duplique une source (même fichier, autre format de sortie) pour obtenir une 2e conversion.
   // YouTube vers image : même format, pour prendre une autre image de la vidéo.
   const duplicate = (it: Item) => {
     const target = isFrameTarget(it) ? it.target : targetsFor(it.kind).find((t) => t !== it.target && !items.some((x) => x.file === it.file && x.target === t && x.status !== 'done')) ?? it.target;
-    const copy: Item = { ...it, id: String(nextId++), target, status: 'idle', progress: 0, output: undefined, outputSize: undefined, error: undefined };
+    const copy: Item = { ...it, opts: structuredClone(it.opts), id: String(nextId++), target, status: 'idle', progress: 0, output: undefined, outputSize: undefined, error: undefined };
     setItems((list) => { const i = list.findIndex((x) => x.id === it.id); return [...list.slice(0, i + 1), copy, ...list.slice(i + 1)]; });
   };
 
@@ -227,7 +325,7 @@ export function App() {
 
   const pick = async () => addFiles(await window.api.pickFiles());
   const pickFolder = async () => { const d = await window.api.pickFolder(); if (d) setOutputDir(d); };
-  const pickCover = async () => { const c = await window.api.pickCover(); if (c) setOptions((o) => ({ ...o, epub: { ...o.epub, cover: c } })); };
+  const pickCover = async (it: Item) => { const c = await window.api.pickCover(); if (c) setOpts(it, { epub: { ...it.opts.epub, cover: c } }); };
 
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -235,28 +333,24 @@ export function App() {
     addFiles(Array.from(e.dataTransfer.files).map((f) => window.api.pathOf(f)).filter(Boolean));
   };
 
-  const changeAllImages = (t: ImageTarget) => {
-    setImageTarget(t);
-    setItems((list) => list.map((it) => (it.kind === 'image' && it.status !== 'running' ? { ...it, target: t } : it)));
-  };
-
   const todo = items.filter((i) => i.status !== 'done' && !previewOnly(i.kind));
-  const start = async () => {
-    if (!todo.length || running) return;
+  /** Lance une liste de lignes : toutes (bouton du bas) ou une seule (bouton de la ligne). */
+  const startJobs = async (list: Item[]) => {
+    if (!list.length || running || !outputDir) return;
     setRunning(true);
     setNotice('');
-    const jobs = todo.map((i) => ({
-      id: i.id, file: i.file, target: i.target, cuts: cutsOf(i),
+    const jobs = list.map((i) => ({
+      id: i.id, file: i.file, target: i.target, cuts: cutsOf(i), options: i.opts,
       // YouTube : fichier nommé d'après le titre ; image à l'instant choisi.
       name: i.kind === 'youtube' ? i.name : undefined,
       at: isFrameTarget(i) ? parseTime(i.at) ?? 0 : undefined,
     }));
-    setItems((list) => list.map((i) => (todo.includes(i) ? { ...i, status: 'queued', progress: 0, error: undefined } : i)));
+    setItems((l) => l.map((i) => (list.includes(i) ? { ...i, status: 'queued', progress: 0, error: undefined } : i)));
     try { await window.api.run({ jobs, outputDir, options }); } catch (e) { setNotice(e instanceof Error ? e.message : String(e)); }
     setRunning(false);
   };
+  const start = () => startJobs(todo);
 
-  const hasKind = (k: Kind) => items.some((i) => i.kind === k);
   const setItem = (id: string, patch: Partial<Item>) => setItems((l) => l.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   const preview = (file: string) => window.api.preview(file).catch((e) => setNotice(e instanceof Error ? e.message : String(e)));
   const openEditor = (it: Item) => window.api.openEditor({ id: it.id, file: it.file, name: it.kind === 'youtube' ? it.name : undefined, edit: editOf(it) })
@@ -271,14 +365,12 @@ export function App() {
   };
   /** Relève le temps du lecteur dans le début ou la fin du passage. */
   const markTime = (it: Item, field: 'start' | 'end') => { if (player.current) setItem(it.id, { [field]: formatTime(player.current.currentTime, true) }); };
-  const hasPdfOut = items.some((i) => i.target === 'pdf');
-  /** Images de la liste qui restent des images (le redimensionnement ne concerne pas les images vers PDF). */
-  const resizable = items.some((i) => i.kind === 'image' && i.target !== 'pdf');
-  const imagesToPdfOnly = hasKind('image') && !resizable;
-  const r = options.resize;
-  const setResize = (patch: Partial<ConvertOptions['resize']>) => setOptions((o) => ({ ...o, resize: { ...o.resize, ...patch } }));
-  const setEpub = (patch: Partial<ConvertOptions['epub']>) => setOptions((o) => ({ ...o, epub: { ...o.epub, ...patch } }));
-  const num = (v: string) => Math.max(0, Math.floor(Number(v) || 0));
+  /** Change les réglages d'une ligne ; ils deviennent aussi ceux des prochaines lignes ajoutées. */
+  const setOpts = (it: Item, patch: Partial<ConvertOptions>) => {
+    const opts = { ...it.opts, ...patch };
+    setItem(it.id, { opts });
+    setOptions(opts);
+  };
   const doneCount = items.filter((i) => i.status === 'done').length;
 
   return (
@@ -286,33 +378,33 @@ export function App() {
       <header className="app__head">
         <h1 className="app__title">Convertisseur</h1>
         <span className="app__version" id="app-version">{version}</span>
+        <span className="app__spacer" />
+        <button className="m-btn m-btn--ghost" id="bouton-parametres" onClick={() => setShowSettings(true)}>⚙ Paramètres</button>
       </header>
 
       <main className="app__main">
         <section className="queue m-panel" id="zone-queue">
           <div className="m-panel__head queue__bar">
             <button className="m-btn" onClick={pick} disabled={running}>＋ Ajouter des fichiers</button>
-            <label className="queue__all">Images vers
-              <select className="m-field queue__select" value={imageTarget} onChange={(e) => changeAllImages(e.target.value as ImageTarget)} disabled={running}>
-                {IMAGE_OUT.map((t) => <option key={t} value={t}>{TARGET_LABEL[t]}</option>)}
-              </select>
-            </label>
+            <button className="m-btn" id="bouton-lien" aria-pressed={showLink} onClick={() => setShowLink((v) => !v)} disabled={running}>＋ Ajouter un lien</button>
             <span className="app__spacer" />
             <button className="m-btn m-btn--ghost" onClick={() => setItems((l) => l.filter((i) => i.status !== 'done'))} disabled={running || !doneCount}>Retirer les terminés</button>
             <button className="m-btn m-btn--ghost" onClick={() => setItems([])} disabled={running || !items.length}>Tout vider</button>
           </div>
-          <form className="queue__link" id="zone-lien-youtube" onSubmit={(e) => { e.preventDefault(); addLinks(); }}>
-            <input className="m-field" value={link} placeholder="Coller un lien YouTube (vidéo MP4, MP3 ou image)" disabled={running}
-              aria-label="Lien YouTube" onChange={(e) => setLink(e.target.value)} />
-            <button className="m-btn" type="submit" disabled={running || !link.trim()}>＋ Ajouter la vidéo</button>
-          </form>
+          {showLink && (
+            <form className="queue__link" id="zone-lien-youtube" onSubmit={(e) => { e.preventDefault(); addLinks(); }}>
+              <input className="m-field" value={link} placeholder="Coller un lien YouTube (vidéo MP4, MP3 ou image)" disabled={running} autoFocus
+                aria-label="Lien YouTube" onChange={(e) => setLink(e.target.value)} />
+              <button className="m-btn" type="submit" disabled={running || !link.trim()}>＋ Ajouter la vidéo</button>
+            </form>
+          )}
 
           {items.length === 0 ? (
             <div className={`drop ${dragging ? 'drop--over' : ''}`} id="zone-drop">
               <div className="drop__icon">📂</div>
               <p className="drop__text">Glisse des fichiers ici</p>
               <p className="drop__hint">Images (PNG, JPG, WebP, AVIF, GIF, TIFF, BMP, ICO, SVG), texte et Markdown, PDF, EPUB (aperçu), audio (MP3, WAV, FLAC, OGG, M4A, AAC, OPUS, WMA) et vidéo (MP4, MKV, MOV, AVI)</p>
-              <p className="drop__hint">ou colle un lien YouTube au-dessus</p>
+              <p className="drop__hint">ou utilise « Ajouter un lien » pour une vidéo YouTube</p>
             </div>
           ) : (
             <ul className="jobs">
@@ -354,6 +446,12 @@ export function App() {
                     )}
                   </div>
                   <div className="job__actions">
+                    {!previewOnly(it.kind) && it.status !== 'done' && (
+                      <button className="m-btn job__convert" title={running ? 'Une conversion est en cours' : 'Convertir cette ligne seulement'}
+                        disabled={running || !outputDir || it.status === 'queued' || it.status === 'running'} onClick={() => void startJobs([it])}>Convertir</button>
+                    )}
+                    {settingsOf(it) && <button className="m-btn m-btn--ghost" aria-pressed={it.showOpts} title="Réglages de cette ligne"
+                      onClick={() => setItem(it.id, { showOpts: !it.showOpts })}>⚙ Réglages</button>}
                     {!previewOnly(it.kind) && <button className="m-icon-btn" title="Dupliquer pour un autre format ou un autre passage" disabled={running} onClick={() => duplicate(it)}>⧉</button>}
                     {it.status === 'done' && it.output && <button className="m-icon-btn" title="Supprimer le fichier créé (corbeille)" disabled={running} onClick={() => void trashOutput(it)}>🗑</button>}
                     <button className="m-icon-btn" title="Retirer de la liste" disabled={running && (it.status === 'running' || it.status === 'queued')}
@@ -410,89 +508,18 @@ export function App() {
                       )}
                     </div>
                   )}
+                  {it.showOpts && settingsOf(it) && (
+                    <div className="job__opts" id={`reglages-${it.id}`}>
+                      <LineSettings it={it} set={(patch) => setOpts(it, patch)} pickCover={() => void pickCover(it)}
+                        disabled={running || it.status === 'done'} />
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
           )}
         </section>
 
-        <aside className="options" id="zone-options">
-          {!imagesToPdfOnly && <div className="m-panel opt">
-            <h2 className="opt__title">Redimensionner les images</h2>
-            <div className="m-seg" role="group" aria-label="Mode de redimensionnement">
-              {([['none', 'Aucun'], ['px', 'Pixels'], ['percent', 'Pourcentage']] as const).map(([m, label]) => (
-                <button key={m} aria-pressed={r.mode === m} onClick={() => setResize({ mode: m })}>{label}</button>
-              ))}
-            </div>
-            {r.mode === 'px' && (
-              <div className="opt__grid">
-                <label>Largeur<input className="m-field" type="number" min={0} value={r.width || ''} placeholder="auto" onChange={(e) => setResize({ width: num(e.target.value) })} /></label>
-                <label>Hauteur<input className="m-field" type="number" min={0} value={r.height || ''} placeholder="auto" onChange={(e) => setResize({ height: num(e.target.value) })} /></label>
-              </div>
-            )}
-            {r.mode === 'percent' && (
-              <label className="opt__row">Taille (%)<input className="m-field opt__short" type="number" min={1} max={1000} value={r.percent ?? 100} onChange={(e) => setResize({ percent: Math.max(1, num(e.target.value)) })} /></label>
-            )}
-            {r.mode === 'px' && (
-              <label className="opt__check"><input type="checkbox" checked={r.lock} onChange={(e) => setResize({ lock: e.target.checked })} /> Verrouiller le ratio</label>
-            )}
-            {r.mode === 'px' && r.lock && <p className="opt__hint">Avec les deux valeurs, l'image tient dans le cadre sans être déformée.</p>}
-            <p className="opt__hint">{hasKind('image') ? 'Ne concerne pas les images converties en PDF.' : 'Concerne les images de la liste (sauf vers PDF).'}</p>
-          </div>}
-
-          <div className="m-panel opt">
-            <h2 className="opt__title">PDF (texte, Markdown, images)</h2>
-            <label className="opt__row">Marges (mm)
-              <input className="m-field opt__short" type="number" min={0} max={60} value={options.pdf.marginMm}
-                onChange={(e) => setOptions((o) => ({ ...o, pdf: { marginMm: Math.min(60, num(e.target.value)) } }))} />
-            </label>
-            <p className="opt__hint">Format A4.{hasPdfOut ? '' : ' Concerne les .txt, .md et images vers PDF.'}</p>
-            <p className="opt__hint">Image : une page par image, en paysage si elle est plus large que haute, centrée et ajustée aux marges, sans perte de qualité.</p>
-          </div>
-
-          <div className="m-panel opt">
-            <h2 className="opt__title">EPUB (depuis Markdown)</h2>
-            <label>Titre<input className="m-field" value={options.epub.title} placeholder="Premier titre du texte" onChange={(e) => setEpub({ title: e.target.value })} /></label>
-            <label>Auteur<input className="m-field" value={options.epub.author} onChange={(e) => setEpub({ author: e.target.value })} /></label>
-            <label>Langue
-              <select className="m-field" value={options.epub.language} onChange={(e) => setEpub({ language: e.target.value })}>
-                <option value="fr">Français</option><option value="en">Anglais</option><option value="de">Allemand</option>
-                <option value="es">Espagnol</option><option value="it">Italien</option>
-              </select>
-            </label>
-            <div className="opt__cover">
-              <button className="m-btn" onClick={pickCover}>Couverture…</button>
-              <span className="opt__file" title={options.epub.cover}>{options.epub.cover ? basename(options.epub.cover) : 'Aucune'}</span>
-              {options.epub.cover && <button className="m-icon-btn" title="Retirer la couverture" onClick={() => setEpub({ cover: '' })}>✖</button>}
-            </div>
-            <p className="opt__hint">Les images locales du texte sont embarquées ; la table des matières vient des titres.</p>
-          </div>
-
-          <div className="m-panel opt" id="zone-audio">
-            <h2 className="opt__title">Audio (et son des vidéos)</h2>
-            <label className="opt__row">Débit MP3
-              <select className="m-field opt__short" value={options.audio.bitrate}
-                onChange={(e) => setOptions((o) => ({ ...o, audio: { bitrate: Number(e.target.value) } }))}>
-                {AUDIO_BITRATES.map((b) => <option key={b} value={b}>{b} kbit/s</option>)}
-              </select>
-            </label>
-            <p className="opt__hint">Passage à extraire : début et fin sur chaque ligne (m:ss), vides = tout le fichier.</p>
-            <p className="opt__hint">« ✂ Éditer » : onde du son, zones à garder ou à supprimer à la souris ; les morceaux gardés sont mis bout à bout.</p>
-            <p className="opt__hint">« Même format » découpe sans réencoder (sans perte, coupes à quelques centièmes près) ; il faut un passage.</p>
-          </div>
-
-          <div className="m-panel opt" id="zone-youtube">
-            <h2 className="opt__title">YouTube</h2>
-            <p className="opt__hint">Coller un lien au-dessus de la liste : vidéo MP4 (1080p au plus), MP3, ou image PNG / JPG à un instant.</p>
-            <p className="opt__hint">MP3 : « ✂ Éditer » comme pour l'audio. MP4 : début et fin. Image : « Choisir l'image » ; « ⧉ » pour en prendre une autre.</p>
-            <p className="opt__hint">Seulement les vidéos dont Merle a les droits, ou libres de droits (conditions de YouTube).</p>
-            <button className="m-btn" onClick={() => void updateYoutube()} disabled={ytBusy}>
-              {ytBusy && <span className="m-spinner" role="status" aria-label="Mise à jour en cours" />} Mettre à jour l'outil YouTube
-            </button>
-            <p className="opt__hint" id="youtube-outil">{ytTool || '…'}</p>
-            <p className="opt__hint">À faire quand YouTube refuse les téléchargements.</p>
-          </div>
-        </aside>
       </main>
 
       <footer className="app__foot">
@@ -510,6 +537,49 @@ export function App() {
       </footer>
 
       {dragging && <div className="overlay-drop">Dépose les fichiers pour les ajouter</div>}
+
+      {showSettings && (
+        <div className="modal-back" role="dialog" aria-modal="true" aria-label="Paramètres" onClick={(e) => { if (e.target === e.currentTarget) setShowSettings(false); }}>
+          <div className="modal modal--wide m-panel" id="zone-parametres">
+            <h2 className="opt__title">Paramètres</h2>
+
+            <section className="set">
+              <h3 className="set__title">Format d'image par défaut</h3>
+              <label className="opt__row">Nouvelles images vers
+                <select className="m-field opt__short" value={imageTarget} onChange={(e) => setImageTarget(e.target.value as ImageTarget)}>
+                  {IMAGE_OUT.map((t) => <option key={t} value={t}>{TARGET_LABEL[t]}</option>)}
+                </select>
+              </label>
+              <p className="opt__hint">Appliqué aux images ajoutées ensuite ; chaque ligne garde son propre format.</p>
+            </section>
+
+            <section className="set" id="zone-conversions">
+              <h3 className="set__title">Conversions possibles</h3>
+              <ul className="set__list">
+                {CONVERSIONS.map(([kind, label, from]) => (
+                  <li key={kind}>
+                    <strong>{label}</strong> ({from}) → {previewOnly(kind) ? 'aperçu seulement' : targetsFor(kind).map((t) => targetLabel(kind, t)).join(', ')}
+                  </li>
+                ))}
+              </ul>
+              <p className="opt__hint">Vidéo YouTube : MP4 (1080p au plus), MP3, ou image à un instant. Seulement les vidéos dont Merle a les droits, ou libres de droits.</p>
+            </section>
+
+            <section className="set" id="zone-youtube">
+              <h3 className="set__title">Outil YouTube</h3>
+              <button className="m-btn" onClick={() => void updateYoutube()} disabled={ytBusy}>
+                {ytBusy && <span className="m-spinner" role="status" aria-label="Mise à jour en cours" />} Mettre à jour l'outil YouTube
+              </button>
+              <p className="opt__hint" id="youtube-outil">{ytTool || '…'}</p>
+              <p className="opt__hint">À faire quand YouTube refuse les téléchargements.</p>
+            </section>
+
+            <div className="modal__actions">
+              <button className="m-btn m-btn--primary" onClick={() => setShowSettings(false)}>Fermer</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {dialog && (
         <div className="modal-back" role="dialog" aria-modal="true" aria-label={dialog.title}>

@@ -10,6 +10,7 @@ Interface en français, charte Merle.
 - Installeur à la racine : `Convertisseur Setup.exe` (copié depuis `release\`).
 - 2026-11-27 : éditeur de découpe audio (onde, zones à la souris, écoute du résultat).
 - 2026-12-01 : Image → PDF et YouTube (MP4, MP3, image à un instant) ; roadmap cochée.
+- 2026-12-02 : « Convertir » par ligne, réglages par ligne, entête réduit, fenêtre Paramètres (panneau de droite supprimé).
 - Prochaine étape : essai réel YouTube (non testé en lot : pas de réseau), vrais EPUB, MP3 longs, puis retours de Benjamin.
 
 ## Décisions (2026-11-24, toutes les recommandations de QUESTIONS.md)
@@ -54,6 +55,14 @@ Interface en français, charte Merle.
 - Image : vidéo téléchargée d'abord, fenêtre « Choisir l'image » (image par image) ; un instant par ligne, « Dupliquer » pour un autre.
 - Découpe : MP3 = éditeur de découpe ; MP4 = début / fin.
 - Pas de sortie MP4 pour les vidéos locales (YouTube seulement).
+
+## Décisions (2026-12-02, QUESTIONS.md : toutes les recommandations)
+
+- « Convertir » par ligne : cette ligne seule ; grisé tant qu'un lot tourne.
+- Réglages propres à chaque ligne (dépliés par « Réglages »), valeurs de départ = derniers réglages utilisés (mémorisés).
+- « Images vers » déplacé dans Paramètres (format d'image par défaut des nouveaux ajouts).
+- Panneau de droite supprimé ; Paramètres = fenêtre modale (format d'image, conversions possibles, outil YouTube).
+- Dossier de sortie reste en bas ; « tout cider » lu comme « Tout vider ».
 
 ## Structure
 

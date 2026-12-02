@@ -117,6 +117,15 @@ export async function runJob(job: JobRequest, outputDir: string, options: Conver
   return writeUnique(outputDir, baseOf(job), outputExt(job.file, job.target), data);
 }
 
+/** Réglages d'une ligne (complétés par ceux du lot) ; sans réglages propres : ceux du lot. */
+function mergeOptions(base: ConvertOptions, own?: Partial<ConvertOptions>): ConvertOptions {
+  if (!own) return base;
+  return {
+    resize: { ...base.resize, ...own.resize }, pdf: { ...base.pdf, ...own.pdf },
+    epub: { ...base.epub, ...own.epub }, audio: { ...base.audio, ...own.audio },
+  };
+}
+
 export class JobRunner {
   private cancelled = false;
 
@@ -129,7 +138,7 @@ export class JobRunner {
       if (this.cancelled) { emit({ id: job.id, status: 'cancelled', progress: 0 }); continue; }
       emit({ id: job.id, status: 'running', progress: 0 });
       try {
-        const output = await runJob(job, outputDir, options, (pct) => emit({ id: job.id, status: 'running', progress: pct }));
+        const output = await runJob(job, outputDir, mergeOptions(options, job.options), (pct) => emit({ id: job.id, status: 'running', progress: pct }));
         emit({ id: job.id, status: 'done', progress: 100, output, outputSize: fs.statSync(output).size });
       } catch (e) {
         emit({ id: job.id, status: 'error', progress: 0, error: e instanceof Error ? e.message : String(e) });

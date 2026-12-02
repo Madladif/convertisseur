@@ -64,6 +64,8 @@ export interface JobRequest {
   name?: string;
   /** YouTube vers image : instant de l'image, en secondes (absent = début de la vidéo). */
   at?: number;
+  /** Réglages propres à la ligne (absent = réglages du lot). */
+  options?: ConvertOptions;
 }
 
 /** Ouverture de l'éditeur de découpe pour une ligne de la liste. */
